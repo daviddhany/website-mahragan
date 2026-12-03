@@ -84,6 +84,10 @@ const realtime = {
   },
   toRoom(room, event, payload) {
     if (this.io) this.io.to(room).emit(event, payload);
+  },
+  /** Drops every live socket of a user (suspension, role/password change) so stale sessions stop receiving data. */
+  kickUser(userId) {
+    if (this.io) this.io.in(`user:${userId}`).disconnectSockets(true);
   }
 };
 

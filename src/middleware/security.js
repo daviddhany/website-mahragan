@@ -6,6 +6,7 @@ const rateLimit = require('express-rate-limit');
 const sanitize = require('mongo-sanitize');
 const env = require('../config/env');
 const { HttpError, httpError } = require('../utils/http');
+const { securityEvent } = require('../services/securityLog');
 
 /* ── Cookie helper (no extra dependency) ──────────────────────────── */
 function parseCookies(header) {
@@ -43,15 +44,17 @@ function verifyCsrf(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.headers.origin;
   if (origin) {
-    try {
-      if (new URL(origin).host !== req.headers.host) return next(httpError(403, 'طلب غير موثوق (Origin)', 'CSRF'));
-    } catch {
-      return next(httpError(403, 'طلب غير موثوق', 'CSRF'));
+    let bad = false;
+    try { bad = new URL(origin).host !== req.headers.host; } catch { bad = true; }
+    if (bad) {
+      securityEvent('csrf_origin_rejected', req, { origin: String(origin).slice(0, 100) });
+      return next(httpError(403, 'طلب غير موثوق (Origin)', 'CSRF'));
     }
   }
   const cookie = parseCookies(req.headers.cookie)[CSRF_COOKIE];
   const header = req.headers['x-csrf-token'];
   if (!cookie || !header || cookie !== header || !validToken(header)) {
+    securityEvent('csrf_token_rejected', req);
     return next(httpError(403, 'انتهت صلاحية الصفحة، أعد تحميلها وحاول مرة أخرى', 'CSRF'));
   }
   next();
@@ -76,6 +79,10 @@ const limiter = (windowMin, max, message, extra = {}) =>
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: message },
+    handler: (req, res, next, options) => {
+      securityEvent('rate_limited', req, { limit: options.limit });
+      res.status(options.statusCode).json(options.message);
+    },
     ...extra
   });
 const limits = {
@@ -89,7 +96,7 @@ const limits = {
 /* ── Uploads: memory storage; type/magic-byte checks happen in services/storage ── */
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: env.maxUploadBytes, files: 5, fields: 60 }
+  limits: { fileSize: env.maxUploadBytes, files: 5, fields: 60, fieldSize: 64 * 1024, parts: 70, headerPairs: 100 }
 });
 
 /* ── Error handler (no stack traces / internals leak to clients) ──── */
@@ -118,6 +125,12 @@ function errorHandler(err, req, res, next) {
   }
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'حجم الطلب كبير جداً' });
+  }
+  // client errors raised by express/serve-static (e.g. 403 for "../" paths, 404, 416) keep their status
+  const status = err && (err.status || err.statusCode);
+  if (status >= 400 && status < 500) {
+    if (status === 403) securityEvent('forbidden_path', req);
+    return res.status(status).json({ error: status === 404 ? 'غير موجود' : 'طلب مرفوض' });
   }
   console.error('[error]', req.method, req.originalUrl, err);
   res.status(500).json({ error: 'حدث خطأ غير متوقع، حاول مرة أخرى' });

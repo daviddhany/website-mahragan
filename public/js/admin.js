@@ -3,7 +3,7 @@
 import {
   html, raw, mount, $, $$, api, qs, icon, getMe, logout, toast, toastError, modal, confirmDialog, withLoading, formData,
   money, num, date, ago, payBadge, PAY, supportBadge, SUPPORT, GENDER, GENDER_RULE, empty, loader, hashRouter, debounce,
-  capacityMeter, getSocket, phone, bindDropzone, dropzone
+  capacityMeter, getSocket, phone, bindDropzone, dropzone, enforceAccountGate, accountModal
 } from './core.js';
 
 const view = $('#view');
@@ -48,8 +48,10 @@ function buildSidebar() {
     ${can('payments.review') ? html`<div class="side-group"><a class="side-link" href="/desk">${icon('eye')} مكتب مراجعة المدفوعات</a></div>` : ''}
     <div class="side-foot"><b>${me.fullName}</b><span class="num">${me.phone}</span>
       <div class="row" style="margin-top:8px"><a class="btn btn-sm" style="--b-bg:rgba(255,255,255,.08);--b-fg:#fff;--b-bd:transparent" href="/">${icon('home')} الموقع</a>
+      <button class="btn btn-sm" id="my-account" style="--b-bg:rgba(255,255,255,.08);--b-fg:#fff;--b-bd:transparent">${icon('shield')} حسابي</button>
       <button class="btn btn-sm" id="logout" style="--b-bg:rgba(255,255,255,.08);--b-fg:#fff;--b-bd:transparent">${icon('logout')} خروج</button></div></div>`);
   $('#logout').addEventListener('click', logout);
+  $('#my-account').addEventListener('click', () => { toggleMenu(false); accountModal(); });
   $('#menu').innerHTML = icon('menu').s;
   $('#menu').addEventListener('click', () => toggleMenu(true));
 }
@@ -529,7 +531,14 @@ async function servantModal(id, reload) {
       ${activityCodes.length ? html`<hr class="divider"><h3>أكواد الأنشطة</h3><div class="row">${activityCodes.map((c) => html`<span class="code-pill"><b class="num">${c.code}</b><span>${c.activity}</span></span>`)}</div>` : ''}
       <hr class="divider"><h3>الطلبات</h3>${os.length ? os.map((o) => html`<div class="row-between small" style="padding:4px 0"><span class="num">${o.orderNumber}</span>${payBadge(o.paymentStatus)}<span>${money(o.total)}</span></div>`) : html`<p class="muted small">لا توجد طلبات</p>`}
       ${rs.length ? html`<hr class="divider"><h3>المخدومين (<span class="num">${rs.length}</span>)</h3><div class="small">${rs.map((r) => `${r.child?.fullName} – ${r.activity?.name}`).join('، ')}</div>` : ''}`,
-    foot: html`${can('servants.manage') ? (s.status === 'active' ? html`<button class="btn btn-danger" id="st" data-s="suspended">إيقاف الحساب</button>` : html`<button class="btn btn-success" id="st" data-s="active">إعادة التفعيل</button>`) : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
+    foot: html`${can('servants.manage') ? html`<button class="btn btn-ghost" id="temp-pw" style="margin-inline-end:auto">${icon('key')} كلمة مرور مؤقتة</button>` : ''}${can('servants.manage') ? (s.status === 'active' ? html`<button class="btn btn-danger" id="st" data-s="suspended">إيقاف الحساب</button>` : html`<button class="btn btn-success" id="st" data-s="active">إعادة التفعيل</button>`) : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
+  });
+  m.$('#temp-pw')?.addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'إصدار كلمة مرور مؤقتة؟', message: `سيتم تسجيل خروج ${s.fullName} من كل الأجهزة، وسيُطلب منه اختيار كلمة مرور جديدة عند الدخول. استخدمها فقط بعد التأكد من هويته.`, confirmText: 'إصدار' }))) return;
+    try {
+      const r = await api.post(`/api/admin/servants/${s._id}/reset-password`);
+      modal({ title: 'كلمة المرور المؤقتة', body: html`<p class="muted" style="margin-top:0">أبلغها للخادم بشكل مباشر. لن تظهر مرة أخرى.</p><div class="code-pill" style="font-size:1.3rem"><b class="num">${r.temporaryPassword}</b></div>`, foot: html`<button class="btn btn-primary" data-close>تم</button>` });
+    } catch (e) { toastError(e); }
   });
   m.$('#st')?.addEventListener('click', async (e) => {
     const status = e.currentTarget.dataset.s;
@@ -710,7 +719,8 @@ async function users() {
         ${u._id ? '' : html`<div class="field"><label>الموبايل (اسم الدخول)</label><input class="input" name="phone" dir="ltr"></div><div class="field"><label>البريد (اختياري)</label><input class="input" name="email" dir="ltr"></div>`}
         <div class="field"><label>الدور</label><select class="input" name="role">${staffRoles.map((r) => html`<option value="${r.key}" ${u.role === r.key ? 'selected' : ''}>${r.name}</option>`)}</select></div>
         ${u._id ? html`<div class="field"><label>الحالة</label><select class="input" name="status">${[['active', 'نشط'], ['suspended', 'موقوف'], ['deactivated', 'معطّل']].map(([v, l]) => html`<option value="${v}" ${u.status === v ? 'selected' : ''}>${l}</option>`)}</select></div>` : ''}
-        <div class="field span-all"><label>${u._id ? 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)' : 'كلمة المرور'}</label><input class="input" name="password" type="password" autocomplete="new-password"></div></form>`,
+        <div class="field span-all"><label>${u._id ? 'كلمة مرور مؤقتة جديدة (اتركها فارغة لعدم التغيير)' : 'كلمة مرور مؤقتة'}</label><input class="input" name="password" type="password" autocomplete="new-password"><span class="hint">سيُطلب من الموظف تغييرها عند أول دخول.</span></div>
+        ${u._id && u.mfaEnabled ? html`<label class="check span-all"><input type="checkbox" name="resetMfa"> إعادة ضبط التحقق بخطوتين (فقد الموظف هاتفه)</label>` : ''}</form>`,
       foot: html`<button class="btn btn-ghost" data-close>إلغاء</button><button class="btn btn-primary" id="s">حفظ</button>`
     });
     m.$('#s').onclick = (e) => withLoading(e.currentTarget, async () => {
@@ -724,6 +734,7 @@ async function users() {
       { label: 'الموظف', render: (u) => html`<b>${u.fullName}</b><div class="tiny muted">${phone(u.phone)} ${u.email || ''}</div>` },
       { label: 'الدور', render: (u) => html`<span class="badge accent plain">${roleName(u.role)}</span>` },
       { label: 'الحالة', render: (u) => (u.status === 'active' ? html`<span class="badge success">نشط</span>` : html`<span class="badge danger">${u.status}</span>`) },
+      { label: 'الأمان', render: (u) => html`${u.mfaEnabled ? html`<span class="badge success plain">${icon('shield')} 2FA</span>` : html`<span class="badge warn plain">بدون 2FA</span>`}${u.mustChangePassword ? html` <span class="badge plain">كلمة مؤقتة</span>` : ''}` },
       { label: 'آخر دخول', render: (u) => html`<span class="small">${u.lastLoginAt ? ago(u.lastLoginAt) : '—'}</span>` }
     ]
   });
@@ -772,6 +783,7 @@ async function settings() {
         <span class="hint">الحجز يضمن للخادم أماكنه بعد الشراء ويمنع بيع أماكن أكثر من السعة.</span></div>
       <label class="check"><input type="checkbox" name="enforceServantGender" ${s.enforceServantGender ? 'checked' : ''}> الخادم يشتري فقط فرق نوعه (بنين/بنات)</label>
       <label class="check"><input type="checkbox" name="childPhoneRequired" ${s.childPhoneRequired ? 'checked' : ''}> رقم موبايل المخدوم إلزامي</label>
+      <label class="check"><input type="checkbox" name="requireStaffMfa" ${s.requireStaffMfa ? 'checked' : ''}> التحقق بخطوتين إلزامي لكل حسابات الإدارة</label>
       <div class="form-grid">
         <div class="field"><label>أقصى عدد خدام (ذكور) لكل كنيسة</label><input class="input" type="number" min="0" max="1000" name="servantLimitMale" value="${s.servantLimits?.male ?? 3}"></div>
         <div class="field"><label>أقصى عدد خادمات (إناث) لكل كنيسة</label><input class="input" type="number" min="0" max="1000" name="servantLimitFemale" value="${s.servantLimits?.female ?? 3}"></div>
@@ -811,7 +823,7 @@ async function settings() {
     withLoading(e.submitter, async () => {
       const form = e.target;
       const fd = new FormData(form);
-      ['marketplaceOpen', 'registrationOpen', 'enforceServantGender', 'childPhoneRequired', 'removeQr'].forEach((k) => fd.set(k, !!form[k]?.checked));
+      ['marketplaceOpen', 'registrationOpen', 'enforceServantGender', 'childPhoneRequired', 'requireStaffMfa', 'removeQr'].forEach((k) => fd.set(k, !!form[k]?.checked));
       if (!fd.get('qrImage')?.size) fd.delete('qrImage');
       fd.set('faq', JSON.stringify([...faq.children].map((r) => ({ q: r.querySelector('[data-q]').value, a: r.querySelector('[data-a]').value }))));
       try { await api('PUT', '/api/admin/settings', fd); toast('تم حفظ الإعدادات', 'success'); settings(); } catch (err) { toastError(err); }
@@ -837,7 +849,7 @@ async function audit() {
   await tablePage({
     endpoint: '/api/admin/audit',
     filters: [{ type: 'search', name: 'q', placeholder: 'بحث في الوصف أو المنفّذ' },
-      { type: 'select', name: 'action', label: 'كل العمليات', options: [['payment', 'المدفوعات'], ['team.price_change', 'تغيير الأسعار'], ['team.capacity_change', 'تغيير السعة'], ['registration', 'التسجيلات'], ['servant', 'حسابات الخدام'], ['user', 'الموظفين'], ['role', 'الأدوار'], ['settings', 'الإعدادات'], ['order', 'الطلبات'], ['report', 'التصدير']] }],
+      { type: 'select', name: 'action', label: 'كل العمليات', options: [['payment', 'المدفوعات'], ['team.price_change', 'تغيير الأسعار'], ['team.capacity_change', 'تغيير السعة'], ['registration', 'التسجيلات'], ['servant', 'حسابات الخدام'], ['user', 'الموظفين'], ['role', 'الأدوار'], ['settings', 'الإعدادات'], ['order', 'الطلبات'], ['report', 'التصدير'], ['security', 'أحداث الأمان']] }],
     columns: [
       { label: 'الوقت', render: (a) => html`<span class="small nowrap">${date(a.createdAt, true)}</span>` },
       { label: 'المنفّذ', render: (a) => a.actorName },
@@ -853,6 +865,7 @@ async function audit() {
   me = await getMe();
   if (!me || !me.isStaff) { location.href = '/login'; return; }
   buildSidebar();
+  enforceAccountGate(me);
   refreshPills();
   setInterval(refreshPills, 60000);
   try {

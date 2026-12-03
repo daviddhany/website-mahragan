@@ -40,6 +40,11 @@ async function seedBase() {
   const phone = process.env.SUPER_ADMIN_PHONE || '01000000000';
   const password = process.env.SUPER_ADMIN_PASSWORD;
   if (!password || password.length < 8) throw new Error('Set SUPER_ADMIN_PASSWORD (≥ 8 chars) in .env before seeding.');
+  // never create a super admin with the published example password or a weak one in production
+  const KNOWN_DEFAULTS = ['ChangeMe-Strong-Password-123', 'Admin123456!', 'Admin123456'];
+  if (env.isProduction && (KNOWN_DEFAULTS.includes(password) || password.length < 12 || !/[A-Za-z]/.test(password) || !/\d/.test(password))) {
+    throw new Error('In production SUPER_ADMIN_PASSWORD must be ≥ 12 chars with letters and digits and must not be the example value.');
+  }
   const { created } = await upsertUser({
     fullName: process.env.SUPER_ADMIN_NAME || 'مدير النظام', phone, email: process.env.SUPER_ADMIN_EMAIL, role: 'super_admin', password
   });
@@ -124,7 +129,11 @@ async function seedDemo() {
 (async () => {
   await connectDB(env.mongoUri);
   await seedBase();
-  if (process.argv.includes('--demo')) await seedDemo();
+  if (process.argv.includes('--demo')) {
+    // demo data ships staff accounts with a published password → never in production
+    if (env.isProduction) throw new Error('--demo is disabled when NODE_ENV=production (it creates accounts with a known password).');
+    await seedDemo();
+  }
   await require('../src/services/codes').ensureCodes(); // fill any remaining codes
   process.exit(0);
 })().catch((e) => {

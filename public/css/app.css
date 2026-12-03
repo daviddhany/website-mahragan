@@ -506,3 +506,11 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .code-pill.is-pending { background: #faf8f3; border-color: var(--line); opacity: .8; }
 .code-pill.sm { padding: 2px 8px; font-size: .76rem; margin-top: 4px; }
 .code-tag { white-space: nowrap; font-family: var(--font-display); font-weight: 600; color: var(--nile-700); letter-spacing: .03em; direction: ltr; unicode-bidi: isolate; }
+
+/* ---------- public home ---------- */
+.hero-home { min-height: calc(100vh - 70px - 90px); display: grid; align-items: center; }
+.verse { margin: 18px 0 0; padding: 12px 18px; border-inline-start: 4px solid var(--saffron-500); background: rgba(242, 165, 65, .1); border-radius: 0 var(--r) var(--r) 0; font-family: var(--font-display); font-size: 1.08rem; color: var(--nile-900); max-width: 36em; }
+.verse cite { display: block; margin-top: 4px; font-family: var(--font); font-style: normal; font-size: .82rem; color: var(--muted); }
+.credit { font-size: .88rem; }
+.credit b { color: var(--ink-2); }
+.site-footer { padding-bottom: 30px; }

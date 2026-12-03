@@ -6,7 +6,8 @@ const { asyncHandler, httpError, paginate, escapeRegex } = require('../../utils/
 const v = require('../../utils/validate');
 const { requirePerm } = require('../../middleware/auth');
 const { upload, limits } = require('../../middleware/security');
-const { audit, getSettings, invalidateSettings, invalidateRoles, getRoleMap } = require('../../services/core');
+const { audit, getSettings, invalidateSettings, invalidateRoles, getRoleMap, realtime } = require('../../services/core');
+const { securityEvent } = require('../../services/securityLog');
 const storage = require('../../services/storage');
 const { PERMISSIONS } = require('../../config/permissions');
 const { passwordProblem } = require('../auth');
@@ -137,6 +138,7 @@ router.put('/settings', requirePerm('settings.manage'), limits.upload, upload.si
     reservationMode: v.oneOf(b.reservationMode, ['hold_on_checkout', 'none'], before.reservationMode),
     enforceServantGender: boolOr(b.enforceServantGender, before.enforceServantGender),
     childPhoneRequired: boolOr(b.childPhoneRequired, before.childPhoneRequired),
+    requireStaffMfa: boolOr(b.requireStaffMfa, before.requireStaffMfa),
     maxQuantityPerItem: v.int(b.maxQuantityPerItem, { min: 1, max: 500 }) || before.maxQuantityPerItem,
     'servantLimits.male': intOr(b.servantLimitMale, defaultLimits(before).male),
     'servantLimits.female': intOr(b.servantLimitFemale, defaultLimits(before).female),
@@ -176,13 +178,26 @@ router.get('/users', requirePerm('users.manage'), asyncHandler(async (req, res) 
   const q = v.str(req.query.q, { max: 60 });
   if (q) filter.$or = [{ fullName: new RegExp(escapeRegex(q), 'i') }, { phone: new RegExp(escapeRegex(q), 'i') }];
   const users = await User.find(filter).sort({ createdAt: -1 }).lean();
-  res.json(users.map((u) => ({ _id: u._id, fullName: u.fullName, phone: u.phone, email: u.email, role: u.role, status: u.status, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt })));
+  res.json(users.map((u) => ({ _id: u._id, fullName: u.fullName, phone: u.phone, email: u.email, role: u.role, status: u.status, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt, mfaEnabled: !!u.mfaEnabled, mustChangePassword: !!u.mustChangePassword })));
 }));
 
 async function staffRole(key) {
   const role = (await getRoleMap()).get(key);
   if (!role || !role.isStaff) throw httpError(400, 'الدور غير صالح');
   return role;
+}
+
+/**
+ * Anti privilege-escalation: an actor may only hand out (or manage holders of) permissions they hold
+ * themselves. Only "*" (super admin) can create/edit super admins or roles with permissions it lacks.
+ */
+function canGrant(req, perms) {
+  if (req.perms.has('*')) return true;
+  return (perms || []).every((p) => p !== '*' && req.perms.has(p));
+}
+function denyEscalation(req, what) {
+  securityEvent('privilege_escalation_blocked', req, { what, summary: `محاولة تصعيد صلاحيات: ${what}` }, { persist: true });
+  return httpError(403, 'لا يمكنك منح أو إدارة صلاحيات أعلى من صلاحياتك', 'ESCALATION');
 }
 
 router.post('/users', requirePerm('users.manage'), asyncHandler(async (req, res) => {
@@ -194,10 +209,12 @@ router.post('/users', requirePerm('users.manage'), asyncHandler(async (req, res)
   const email = v.str(b.email, { max: 120 }).toLowerCase();
   if (email && !/^\S+@\S+\.\S+$/.test(email)) throw httpError(400, 'البريد الإلكتروني غير صحيح');
   const role = await staffRole(b.role);
+  if (!canGrant(req, role.permissions)) throw denyEscalation(req, `create user with role ${role.key}`);
   const pw = passwordProblem(b.password);
   if (pw) throw httpError(400, pw);
   if (await User.exists({ phone })) throw httpError(409, 'رقم الموبايل مستخدم');
-  const u = await User.create({ fullName, phone, email: email || undefined, role: role.key, passwordHash: await bcrypt.hash(b.password, 12) });
+  // the admin-chosen password is temporary: the new staff member must replace it at first login
+  const u = await User.create({ fullName, phone, email: email || undefined, role: role.key, mustChangePassword: true, passwordHash: await bcrypt.hash(b.password, 12) });
   await audit(req, 'user.create', 'User', u._id, `إنشاء حساب موظف ${fullName} (${role.name})`, { role: role.key });
   res.status(201).json({ _id: u._id });
 }));
@@ -207,10 +224,15 @@ router.put('/users/:id', requirePerm('users.manage'), asyncHandler(async (req, r
   if (!u || u.role === 'servant') throw httpError(404, 'المستخدم غير موجود');
   const b = req.body || {};
   const before = { role: u.role, status: u.status };
+  // you can only manage accounts whose powers you already have (protects super admins from delegated managers)
+  const currentRole = (await getRoleMap()).get(u.role);
+  if (!canGrant(req, currentRole ? currentRole.permissions : ['*'])) throw denyEscalation(req, `manage user with role ${u.role}`);
   if (b.fullName) u.fullName = v.normalizeName(b.fullName);
   if (b.role && b.role !== u.role) {
     if (String(u._id) === String(req.user._id)) throw httpError(400, 'لا يمكنك تغيير دورك بنفسك');
-    u.role = (await staffRole(b.role)).key;
+    const target = await staffRole(b.role);
+    if (!canGrant(req, target.permissions)) throw denyEscalation(req, `assign role ${target.key}`);
+    u.role = target.key;
     u.sessionVersion += 1;
   }
   if (b.status && b.status !== u.status) {
@@ -223,12 +245,21 @@ router.put('/users/:id', requirePerm('users.manage'), asyncHandler(async (req, r
     if (pw) throw httpError(400, pw);
     u.passwordHash = await bcrypt.hash(b.password, 12);
     u.sessionVersion += 1;
+    u.mustChangePassword = String(u._id) !== String(req.user._id); // admin-set passwords are temporary
+  }
+  if (v.bool(b.resetMfa) && u.mfaEnabled) {
+    u.mfaEnabled = false;
+    u.mfaSecret = null;
+    u.mfaLastStep = 0;
+    u.sessionVersion += 1;
   }
   if (u.role !== 'super_admin' && before.role === 'super_admin') {
     const supers = await User.countDocuments({ role: 'super_admin', status: 'active', _id: { $ne: u._id } });
     if (!supers) throw httpError(400, 'يجب أن يبقى مدير عام واحد على الأقل');
   }
   await u.save();
+  if (u.sessionVersion !== undefined) realtime.kickUser(u._id);
+  if (v.bool(b.resetMfa)) await audit(req, 'user.mfa_reset', 'User', u._id, `إعادة ضبط التحقق بخطوتين لـ ${u.fullName}`);
   if (before.role !== u.role) await audit(req, 'user.role_change', 'User', u._id, `تغيير دور ${u.fullName}: ${before.role} ← ${u.role}`, { from: before.role, to: u.role });
   if (before.status !== u.status) await audit(req, 'user.status_change', 'User', u._id, `تغيير حالة ${u.fullName} إلى ${u.status}`);
   if (b.password) await audit(req, 'user.password_reset', 'User', u._id, `إعادة تعيين كلمة مرور ${u.fullName}`);
@@ -249,7 +280,9 @@ router.post('/roles', requirePerm('roles.manage'), asyncHandler(async (req, res)
   const key = v.str(req.body.key, { max: 40 }).toLowerCase();
   const name = v.str(req.body.name, { max: 80 });
   if (!/^[a-z][a-z0-9_]{1,40}$/.test(key) || !name) throw httpError(400, 'أدخل مفتاحاً لاتينياً واسماً للدور');
-  const r = await Role.create({ key, name, description: v.str(req.body.description, { max: 300 }), permissions: readPerms(req.body.permissions), isStaff: true });
+  const permissions = readPerms(req.body.permissions);
+  if (!canGrant(req, permissions)) throw denyEscalation(req, `create role ${key}`);
+  const r = await Role.create({ key, name, description: v.str(req.body.description, { max: 300 }), permissions, isStaff: true });
   invalidateRoles();
   await audit(req, 'role.create', 'Role', r._id, `إنشاء دور ${name}`, { permissions: r.permissions });
   res.status(201).json(r);
@@ -258,12 +291,17 @@ router.put('/roles/:id', requirePerm('roles.manage'), asyncHandler(async (req, r
   const r = await Role.findById(v.objectId(req.params.id));
   if (!r) throw httpError(404, 'الدور غير موجود');
   if (r.key === 'super_admin' || r.key === 'servant') throw httpError(400, 'لا يمكن تعديل صلاحيات هذا الدور');
+  const permissions = readPerms(req.body.permissions);
+  if (!req.perms.has('*') && r.key === req.user.role) throw denyEscalation(req, 'edit own role');
+  if (!canGrant(req, r.permissions) || !canGrant(req, permissions)) throw denyEscalation(req, `edit role ${r.key}`);
   const before = [...r.permissions];
   if (req.body.name) r.name = v.str(req.body.name, { max: 80 });
   if (req.body.description !== undefined) r.description = v.str(req.body.description, { max: 300 });
-  r.permissions = readPerms(req.body.permissions);
+  r.permissions = permissions;
   await r.save();
   invalidateRoles();
+  const holders = await User.find({ role: r.key }).select('_id').lean();
+  holders.forEach((h) => realtime.kickUser(h._id)); // live sockets re-auth with the new permissions
   await audit(req, 'role.update', 'Role', r._id, `تعديل صلاحيات ${r.name}`, { before, after: r.permissions });
   res.json(r);
 }));

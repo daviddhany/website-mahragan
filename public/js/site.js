@@ -1,6 +1,6 @@
 // Public site: landing, marketplace, activity details, login, register, help.
 import { html, mount, $, api, icon, getMe, toast, toastError, withLoading, formData, showFieldErrors, empty } from './core.js';
-import { renderMarket, renderActivity, activityCard } from './market.js';
+import { renderMarket, renderActivity } from './market.js';
 
 const main = $('#main');
 const path = location.pathname.replace(/\/+$/, '') || '/';
@@ -14,76 +14,42 @@ function dashboardHref(u) {
 async function header() {
   $('#year').textContent = new Date().getFullYear();
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('is-active', a.dataset.nav === path));
-  $('#menu-btn').innerHTML = icon('menu').s;
-  $('#menu-btn').addEventListener('click', () => {
-    const d = $('#drawer');
-    d.hidden = !d.hidden;
-    $('#menu-btn').setAttribute('aria-expanded', String(!d.hidden));
-  });
   addEventListener('scroll', () => $('#site-header').classList.toggle('is-scrolled', scrollY > 8), { passive: true });
   const me = await getMe().catch(() => null);
   const actions = me
     ? html`<a class="btn btn-primary btn-sm" href="${dashboardHref(me)}">${icon('user')} لوحتي</a>`
     : html`<a class="btn btn-ghost btn-sm" href="/login">دخول</a><a class="btn btn-primary btn-sm" href="/register">حساب خادم جديد</a>`;
   mount('#auth-actions', actions);
-  mount('#drawer-auth', actions);
   return me;
 }
 
 /* ───────────── landing ───────────── */
-async function landing() {
+async function landing(me) {
+  // Public home: no internal details (no activities, prices or payments) – just a welcome and the two entry points.
+  const cta = me
+    ? html`<a class="btn btn-primary btn-lg" href="${dashboardHref(me)}">${icon('user')} الدخول إلى لوحتي</a>`
+    : html`<a class="btn btn-primary btn-lg" href="/register">${icon('user')} أنشئ حسابك كخادم</a>
+           <a class="btn btn-lg" href="/login">تسجيل الدخول</a>`;
   mount(main, html`
-    <section class="hero"><div class="container hero-grid">
+    <section class="hero hero-home"><div class="container hero-grid">
       <div>
-        <span class="eyebrow">${icon('sparkle')} ${settings.festivalName || 'مهرجان الكرازة'} ${settings.festivalYear || ''}</span>
-        <h1>اشترِ أنشطة المهرجان لمخدوميك، <em>وادفع مرة واحدة</em>، وسجّلهم في دقائق.</h1>
-        <p class="lead">منصة واحدة لخدام المرحلة الإعدادية بالإسكندرية: تصفّح الأنشطة والفرق، أضفها للسلة، حوّل المبلغ بانستاباي، وبعد التأكيد سجّل أسماء المخدومين مباشرة.</p>
-        <div class="row" style="margin-top:22px">
-          <a class="btn btn-primary btn-lg" href="/register">ابدأ الآن – الحساب يتفعّل فوراً</a>
-          <a class="btn btn-lg" href="/market">${icon('store')} تصفّح الأنشطة</a>
-        </div>
+        <span class="eyebrow">${icon('sparkle')} ${settings.festivalName || 'مهرجان الكرازة الإعدادي'} ${settings.festivalYear || ''}</span>
+        <h1>خدمتك <em>تصنع فرقاً</em> في حياة مخدوميك</h1>
+        <p class="lead">انضم إلى خدام المرحلة الإعدادية بالإسكندرية، وشارك مخدوميك فرحة المهرجان: مواهب تنمو، ومسابقات تبني، ومحبة تجمعنا معاً.</p>
+        <blockquote class="verse">«وَكُلُّ مَا فَعَلْتُمْ، فَاعْمَلُوا مِنَ الْقَلْبِ، كَمَا لِلرَّبِّ»<cite>كولوسي 3: 23</cite></blockquote>
+        <div class="row" style="margin-top:22px">${cta}</div>
         <div class="row small muted" style="margin-top:18px;gap:18px">
-          <span class="row" style="gap:6px">${icon('check')} بدون انتظار موافقة</span>
-          <span class="row" style="gap:6px">${icon('wallet')} تحويل واحد لكل الطلب</span>
-          <span class="row" style="gap:6px">${icon('chat')} دعم مباشر</span>
+          <span class="row" style="gap:6px">${icon('check')} حسابك يتفعّل فوراً</span>
+          <span class="row" style="gap:6px">${icon('users')} مكان لكل خادم وخادمة</span>
+          <span class="row" style="gap:6px">${icon('chat')} فريق خدمة يساندك</span>
         </div>
       </div>
       <div class="hero-visual" aria-hidden="true">
         <div class="orb"></div><div class="beam"></div><img src="/img/mark.svg" alt="">
-        <div class="float-card" style="top:12%;inset-inline-start:0">${icon('check')} تم تأكيد الدفع</div>
-        <div class="float-card" style="bottom:14%;inset-inline-end:2%;animation-delay:-2s">${icon('child')} 12 مخدوم مسجلين</div>
-      </div>
-    </div></section>
-
-    <section class="section" style="padding-top:10px"><div class="container">
-      <div class="section-head"><div><h2>كيف تعمل المنصة؟</h2><p>أربع خطوات بسيطة من التصفح حتى تسجيل المخدومين.</p></div></div>
-      <div class="how">
-        <div class="how-step"><h3>أنشئ حسابك</h3><p>سجّل بياناتك ومنطقتك وكنيستك، وحسابك يعمل فوراً بدون موافقة.</p></div>
-        <div class="how-step"><h3>اختر الأنشطة والفرق</h3><p>أضف فرقاً من أنشطة مختلفة للسلة مع عدد المخدومين لكل فريق.</p></div>
-        <div class="how-step"><h3>ادفع مرة واحدة</h3><p>تحويل انستاباي واحد بإجمالي الطلب وإثبات واحد تراجعه السكرتارية.</p></div>
-        <div class="how-step"><h3>سجّل مخدوميك</h3><p>بعد تأكيد الدفع يُفتح تسجيل الأسماء لكل ما اشتريته في الطلب.</p></div>
-      </div>
-    </div></section>
-
-    <section class="section"><div class="container">
-      <div class="section-head"><div><h2>أنشطة المهرجان</h2><p>اختر من بين المسابقات الرياضية والروحية والفنية والثقافية.</p></div>
-        <a class="btn" href="/market">كل الأنشطة ${icon('arrow')}</a></div>
-      <div id="featured"><div class="loader"></div></div>
-    </div></section>
-
-    <section class="section"><div class="container">
-      <div class="band">
-        <div><h2>طلب واحد · دفعة واحدة · تأكيد واحد</h2>
-          <p style="margin:0;color:#cfe6e4">مهما كان عدد الأنشطة والفرق في طلبك، تدفع إجمالي الطلب بتحويل واحد، وتأكيده يفتح التسجيل لكل العناصر.</p></div>
-        <a class="btn btn-accent btn-lg" href="/register">أنشئ حسابك</a>
+        <div class="float-card" style="top:12%;inset-inline-start:0">${icon('star')} مواهب تنمو</div>
+        <div class="float-card" style="bottom:14%;inset-inline-end:2%;animation-delay:-2s">${icon('sparkle')} خدمة بفرح</div>
       </div>
     </div></section>`);
-  try {
-    const list = await api.get('/api/public/activities');
-    mount('#featured', list.length
-      ? html`<div class="activity-grid">${list.slice(0, 6).map((a) => activityCard(a, `/activity/${a._id}`))}</div>`
-      : empty('لم تُنشر الأنشطة بعد', 'تابعنا قريباً', 'store'));
-  } catch (e) { mount('#featured', empty('تعذّر تحميل الأنشطة', e.message, 'alert')); }
 }
 
 /* ───────────── auth ───────────── */
@@ -96,10 +62,11 @@ function login(me) {
   if (me) { location.replace(safeNext() || dashboardHref(me)); return; }
   mount(main, html`<div class="auth-wrap"><div class="card auth-card"><div class="card-pad">
     <div style="text-align:center;margin-bottom:22px"><img src="/img/mark.svg" alt="" width="58" height="58" style="margin:0 auto 10px">
-      <h1 style="font-size:1.6rem">أهلاً بعودتك</h1><p class="muted" style="margin:0">ادخل برقم موبايلك (أو البريد لحسابات الإدارة)</p></div>
+      <h1 style="font-size:1.6rem">أهلاً بعودتك</h1><p class="muted" style="margin:0">ادخل برقم موبايلك وكلمة المرور</p></div>
     <form id="login-form" class="stack" novalidate>
       <div class="field"><label for="identifier">رقم الموبايل</label><input class="input" id="identifier" name="identifier" dir="ltr" inputmode="tel" autocomplete="username" required placeholder="01xxxxxxxxx"></div>
       <div class="field"><label for="password">كلمة المرور</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div>
+      <div class="field" id="otp-field" hidden><label for="otp">رمز التحقق (من تطبيق المصادقة)</label><input class="input num" id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" style="letter-spacing:.3em;text-align:center;font-size:1.2rem"></div>
       <div class="panel-note danger" id="login-err" hidden></div>
       <button class="btn btn-primary btn-lg btn-block" type="submit">دخول</button>
     </form>
@@ -117,6 +84,11 @@ function login(me) {
         const area = r.redirect === '/app' ? /^\/app/ : /^\/(admin|desk)/;
         location.replace(next && area.test(next) ? next : r.redirect);
       } catch (err) {
+        if (err.data && (err.data.code === 'MFA_REQUIRED' || err.data.code === 'MFA_INVALID')) {
+          $('#otp-field').hidden = false;
+          $('#otp').focus();
+          if (err.data.code === 'MFA_REQUIRED') return;
+        }
         $('#login-err').hidden = false;
         $('#login-err').textContent = err.message;
       }
@@ -218,7 +190,7 @@ function help() {
   settings = await api.get('/api/public/settings').catch(() => ({}));
   const me = await header();
   const m = path.match(/^\/activity\/([a-f0-9]{24})$/);
-  if (path === '/') landing();
+  if (path === '/') landing(me);
   else if (path === '/market') {
     mount(main, html`<section class="section"><div class="container">
       <div class="page-title"><div><h1>أنشطة المهرجان</h1><p>${settings.marketplaceOpen === false ? 'المتجر مغلق حالياً – يمكنك التصفح فقط' : 'اختر النشاط ثم الفريق المناسب لمخدوميك'}</p></div></div>

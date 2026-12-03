@@ -26,6 +26,7 @@ const TARGET_KIDS = argNum('target', 5200);
 
 process.env.MONGODB_URI = process.env.SIM_MONGODB_URI || 'mongodb://127.0.0.1:27019/alex_mahragan_sim';
 process.env.RATE_LIMIT_DISABLED = '1';
+if (process.env.NODE_ENV === 'production') { console.error('Refusing to run the simulation with NODE_ENV=production.'); process.exit(1); }
 if (!/sim/.test(process.env.MONGODB_URI)) { console.error('Refusing to run: SIM_MONGODB_URI must point to a database whose name contains "sim".'); process.exit(1); }
 
 const http = require('http');

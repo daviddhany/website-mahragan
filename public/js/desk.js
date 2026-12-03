@@ -1,4 +1,5 @@
 // Secretary desk: fast one-payment-per-order verification.
+import { enforceAccountGate, accountModal } from './core.js';
 import { html, mount, $, $$, api, qs, icon, getMe, logout, toast, toastError, confirmDialog, withLoading, money, num, date, ago, payBadge, PAY, empty, loader, debounce, getSocket, phone } from './core.js';
 
 const state = { status: 'pending_verification', q: '', items: [], current: null, counts: {} };
@@ -110,10 +111,12 @@ async function decide(kind) {
   me = await getMe();
   if (!me) return;
   $('#who').textContent = `${me.fullName} · ${me.roleName}`;
+  enforceAccountGate(me);
   $('#hint').innerHTML = html`اختصارات: <span class="kbd">C</span> تأكيد · <span class="kbd">R</span> رفض · <span class="kbd">J</span>/<span class="kbd">K</span> التالي/السابق`.s;
   const isAdmin = me.isStaff && me.permissions.some((p) => p === '*' || p === 'dashboard.view' || p === 'orders.manage');
-  mount('#top-links', html`${isAdmin ? html`<a class="btn btn-sm" href="/admin">${icon('grid')} لوحة الإدارة</a>` : ''}<button class="btn btn-sm btn-ghost" id="logout">${icon('logout')} خروج</button>`);
+  mount('#top-links', html`${isAdmin ? html`<a class="btn btn-sm" href="/admin">${icon('grid')} لوحة الإدارة</a>` : ''}<button class="btn btn-sm btn-ghost" id="my-account">${icon('shield')} حسابي</button><button class="btn btn-sm btn-ghost" id="logout">${icon('logout')} خروج</button>`);
   $('#logout').addEventListener('click', logout);
+  $('#my-account').addEventListener('click', () => accountModal());
 
   $('#tabs').addEventListener('click', (e) => {
     const t = e.target.closest('[data-tab]');

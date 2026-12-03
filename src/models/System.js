@@ -41,6 +41,8 @@ const settingsSchema = new Schema(
     // none             → capacity is only enforced at child registration time
     reservationMode: { type: String, enum: ['hold_on_checkout', 'none'], default: 'hold_on_checkout' },
     enforceServantGender: { type: Boolean, default: false },
+    // when on, every staff account must enrol in TOTP two-factor before using the admin
+    requireStaffMfa: { type: Boolean, default: false },
     childPhoneRequired: { type: Boolean, default: false },
     maxQuantityPerItem: { type: Number, default: 100, min: 1, max: 500 },
     // default max ACTIVE servants per church, per gender (a church can override)

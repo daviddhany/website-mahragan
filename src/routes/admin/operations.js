@@ -14,6 +14,9 @@ const { ORDER_PAYMENT_STATUSES } = require('../../models/Commerce');
 const { Activity } = require('../../models');
 const { activityServantCode } = require('../../services/codes');
 const seats = require('../../services/churchSeats');
+const { realtime } = require('../../services/core');
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 
 const router = express.Router();
 
@@ -48,7 +51,13 @@ router.get('/orders/:id', requirePerm('orders.view'), asyncHandler(async (req, r
   if (!order) throw httpError(404, 'الطلب غير موجود');
   const payment = await Payment.findOne({ order: order._id }).populate('reviewedBy', 'fullName').populate('history.by', 'fullName').lean();
   const registrations = await ChildRegistration.find({ order: order._id }).populate('child', 'fullName gender').populate('team', 'name').lean();
-  res.json({ order, payment, registrations });
+  // never expose internal storage keys; files are fetched through /api/files/* (authorized)
+  const fileInfo = (f) => (f ? { mime: f.mime, size: f.size } : null);
+  res.json({
+    order,
+    payment: payment && { ...payment, proof: fileInfo(payment.proof), history: payment.history.map((h) => ({ ...h, proof: fileInfo(h.proof) })) },
+    registrations: registrations.map((r) => ({ ...r, birthCertificate: fileInfo(r.birthCertificate) }))
+  });
 }));
 
 router.post('/orders/:id/cancel', requirePerm('orders.manage'), asyncHandler(async (req, res) => {
@@ -256,9 +265,32 @@ router.post('/servants/:id/status', requirePerm('servants.manage'), asyncHandler
     if (!wasActive && willBeActive) await seats.releaseSeat(current.church, current.gender);
     throw httpError(409, 'تم تعديل حالة الحساب للتو، أعد المحاولة');
   }
-  if (wasActive && !willBeActive) await seats.releaseSeat(current.church, current.gender);
+  if (wasActive && !willBeActive) {
+    await seats.releaseSeat(current.church, current.gender);
+    realtime.kickUser(current._id);
+  }
   await audit(req, `servant.${status}`, 'User', u._id, `${status === 'active' ? 'تفعيل' : 'إيقاف'} حساب ${u.fullName}`, { reason });
   res.json({ ok: true, status: u.status });
+}));
+
+/**
+ * Account recovery without email/SMS: an admin issues a one-time temporary password (shown once),
+ * all sessions are revoked, and the servant must choose a new password before using anything.
+ */
+router.post('/servants/:id/reset-password', requirePerm('servants.manage'), asyncHandler(async (req, res) => {
+  const u = await User.findOne({ _id: v.objectId(req.params.id), role: 'servant' });
+  if (!u) throw httpError(404, 'الخادم غير موجود');
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+  const temp = `${Array.from(crypto.randomBytes(6), (b) => alphabet[b % alphabet.length]).join('')}${crypto.randomInt(1000, 9999)}`;
+  u.passwordHash = await bcrypt.hash(temp, 12);
+  u.mustChangePassword = true;
+  u.failedLogins = 0;
+  u.lockUntil = null;
+  u.sessionVersion += 1;
+  await u.save();
+  realtime.kickUser(u._id);
+  await audit(req, 'servant.password_reset', 'User', u._id, `إصدار كلمة مرور مؤقتة للخادم ${u.fullName}`);
+  res.json({ ok: true, temporaryPassword: temp });
 }));
 
 router.get('/lookups', requirePerm('registrations.view', 'registrations.manage', 'servants.view', 'reports.view', 'orders.view'), asyncHandler(async (req, res) => {

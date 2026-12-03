@@ -2,7 +2,7 @@
 import {
   html, mount, $, $$, api, icon, getMe, logout, toast, toastError, modal, confirmDialog, withLoading, formData,
   money, moneyText, num, date, ago, payBadge, PAY, GENDER, GENDER_RULE, cover, empty, loader, deadline, hashRouter,
-  uuid, copyText, getSocket, bindDropzone, dropzone, showFieldErrors, phone
+  uuid, copyText, getSocket, bindDropzone, dropzone, showFieldErrors, phone, enforceAccountGate
 } from './core.js';
 import { renderMarket, renderActivity } from './market.js';
 import { SupportClient } from './support-client.js';
@@ -513,6 +513,7 @@ function toggleSupportPanel() {
   [me, settings] = await Promise.all([getMe(), api.get('/api/public/settings').catch(() => ({}))]);
   if (!me) { api.onUnauthorized(); return; }
   window.__me = me;
+  enforceAccountGate(me);
   $('#hello').textContent = `أهلاً ${me.fullName.split(' ')[0]}`;
   mount('#tabs', html`${NAV.map(([h, i, l]) => html`<a href="${h}">${icon(i)} ${l}</a>`)}`);
   mount('#bottom-nav', html`${NAV.map(([h, i, l]) => html`<a href="${h}">${icon(i)}<span>${l.split(' ')[0]}</span></a>`)}`);

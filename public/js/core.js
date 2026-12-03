@@ -100,6 +100,7 @@ export async function api(method, url, body) {
   const data = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => ({})) : {};
   if (!res.ok) {
     if (res.status === 401 && api.onUnauthorized) api.onUnauthorized();
+    if (res.status === 403 && ['PASSWORD_CHANGE_REQUIRED', 'MFA_SETUP_REQUIRED'].includes(data.code)) accountGate(data.code);
     throw new ApiError(data.error || 'حدث خطأ غير متوقع', res.status, data);
   }
   return data;
@@ -140,18 +141,19 @@ export function toast(message, type = 'info', ms = 3800) {
 }
 export const toastError = (e) => toast(e && e.message ? e.message : 'حدث خطأ', 'error', 5200);
 
-export function modal({ title, body, foot = '', wide = false, onMount, onClose }) {
+export function modal({ title, body, foot = '', wide = false, onMount, onClose, locked = false }) {
   const back = document.createElement('div');
   back.className = 'modal-backdrop';
+  if (locked) back.dataset.locked = '1';
   back.innerHTML = html`<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${title}">
-      <div class="modal-head"><h3>${title}</h3><button class="btn btn-ghost btn-icon" data-close aria-label="إغلاق">${icon('x')}</button></div>
+      <div class="modal-head"><h3>${title}</h3>${locked ? '' : html`<button class="btn btn-ghost btn-icon" data-close aria-label="إغلاق">${icon('x')}</button>`}</div>
       <div class="modal-body">${body}</div>
       ${foot ? html`<div class="modal-foot">${foot}</div>` : ''}
     </div>`.s;
   const prevFocus = document.activeElement;
   const close = () => { back.remove(); document.removeEventListener('keydown', onKey); if (prevFocus) prevFocus.focus?.(); onClose?.(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  const onKey = (e) => { if (e.key === 'Escape' && !locked) close(); };
+  back.addEventListener('mousedown', (e) => { if (e.target === back && !locked) close(); });
   back.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) close(); });
   document.addEventListener('keydown', onKey);
   document.body.append(back);
@@ -341,3 +343,103 @@ export const dropzone = (name, labelText, accept = 'image/*,application/pdf', re
     <b data-file-label>${labelText}</b>
     <div class="tiny muted">اسحب الملف هنا أو اضغط للاختيار · JPG / PNG / WEBP / PDF · حتى 5 ميجا</div>
   </div>`;
+
+
+/* ───────────── account security (server-enforced gates + 2FA) ───────────── */
+let gateOpen = false;
+/** Shown when the server says a temporary password must be replaced, or staff must enrol in 2FA. Cannot be dismissed. */
+export function accountGate(code) {
+  if (gateOpen || document.querySelector('.modal-backdrop[data-locked]')) return;
+  gateOpen = true;
+  if (code === 'MFA_SETUP_REQUIRED') return mfaSetupModal({ forced: true });
+  const m = modal({
+    title: 'غيّر كلمة المرور المؤقتة', locked: true,
+    body: html`<p class="muted" style="margin-top:0">لحماية حسابك، اختر كلمة مرور جديدة خاصة بك قبل المتابعة.</p>
+      <form id="gate-pw" class="stack">
+        <div class="field"><label>كلمة المرور المؤقتة</label><input class="input" type="password" name="currentPassword" autocomplete="current-password" required></div>
+        <div class="field"><label>كلمة المرور الجديدة</label><input class="input" type="password" name="newPassword" autocomplete="new-password" required><span class="hint">8 أحرف على الأقل، حروف وأرقام</span></div>
+        <div class="field"><label>تأكيد كلمة المرور</label><input class="input" type="password" name="confirmPassword" autocomplete="new-password" required></div>
+        <div class="panel-note danger" id="gate-err" hidden></div>
+      </form>`,
+    foot: html`<button class="btn btn-ghost" id="gate-out">${icon('logout')} خروج</button><button class="btn btn-primary" id="gate-save">حفظ كلمة المرور</button>`
+  });
+  m.$('#gate-out').onclick = () => logout();
+  m.$('#gate-save').onclick = (e) => withLoading(e.currentTarget, async () => {
+    try {
+      await api.post('/api/auth/me/password', formData(m.$('#gate-pw')));
+      toast('تم تغيير كلمة المرور', 'success');
+      location.reload();
+    } catch (err) { m.$('#gate-err').hidden = false; m.$('#gate-err').textContent = err.message; }
+  });
+}
+
+export async function mfaSetupModal({ forced = false, onDone } = {}) {
+  let setup;
+  try { setup = await api.post('/api/auth/mfa/setup'); } catch (e) { gateOpen = false; return toastError(e); }
+  const grouped = setup.secret.match(/.{1,4}/g).join(' ');
+  const m = modal({
+    title: 'تفعيل التحقق بخطوتين', locked: forced,
+    body: html`${forced ? html`<div class="panel-note warn" style="margin-bottom:14px">${icon('shield')}<span>التحقق بخطوتين إلزامي لحسابات الإدارة.</span></div>` : ''}
+      <ol class="stack" style="--gap:10px;padding-inline-start:20px;margin:0">
+        <li>ثبّت تطبيق مصادقة على هاتفك (Google Authenticator أو Microsoft Authenticator).</li>
+        <li>أضف حساباً جديداً بالمفتاح التالي (أو افتح الرابط من الهاتف):
+          <div class="code-pill" style="margin-top:8px;font-size:1rem"><b class="num">${grouped}</b><button type="button" class="btn btn-sm btn-ghost" id="mfa-copy">${icon('copy')}</button></div>
+          <div style="margin-top:6px"><a class="small" href="${setup.otpauth}">فتح في تطبيق المصادقة</a></div></li>
+        <li>اكتب الرمز المكوّن من 6 أرقام الظاهر في التطبيق.</li>
+      </ol>
+      <div class="field" style="margin-top:14px"><input class="input num" id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" style="font-size:1.4rem;letter-spacing:.3em;text-align:center"></div>
+      <div class="panel-note danger" id="mfa-err" hidden></div>`,
+    foot: html`${forced ? html`<button class="btn btn-ghost" id="mfa-out">${icon('logout')} خروج</button>` : html`<button class="btn btn-ghost" data-close>إلغاء</button>`}<button class="btn btn-primary" id="mfa-ok">تفعيل</button>`
+  });
+  m.$('#mfa-copy').onclick = () => copyText(setup.secret);
+  m.$('#mfa-out')?.addEventListener('click', () => logout());
+  m.$('#mfa-ok').onclick = (e) => withLoading(e.currentTarget, async () => {
+    try {
+      await api.post('/api/auth/mfa/enable', { code: m.$('#mfa-code').value });
+      toast('تم تفعيل التحقق بخطوتين', 'success');
+      if (forced) location.reload(); else { m.close(); onDone?.(); }
+    } catch (err) { m.$('#mfa-err').hidden = false; m.$('#mfa-err').textContent = err.message; }
+  });
+}
+
+/** Staff "my account" dialog: change password + two-factor. */
+export async function accountModal() {
+  const me = await getMe(true);
+  const m = modal({
+    title: 'حسابي والأمان',
+    body: html`<dl class="kv" style="margin-bottom:16px"><dt>الاسم</dt><dd>${me.fullName}</dd><dt>الدور</dt><dd>${me.roleName}</dd></dl>
+      <div class="card card-pad stack" style="--gap:10px">
+        <div class="row-between"><b>${icon('shield')} التحقق بخطوتين</b>${me.mfaEnabled ? html`<span class="badge success">مفعّل</span>` : html`<span class="badge warn">غير مفعّل</span>`}</div>
+        <p class="small muted" style="margin:0">يطلب رمزاً من تطبيق على هاتفك عند الدخول، فلا يكفي معرفة كلمة المرور لسرقة الحساب.</p>
+        ${me.mfaEnabled ? html`<form id="mfa-off" class="form-grid"><input class="input" type="password" name="password" placeholder="كلمة المرور" autocomplete="current-password"><input class="input num" name="code" placeholder="رمز التطبيق" inputmode="numeric" maxlength="6"><button class="btn btn-ghost" type="submit" style="color:var(--danger)">إيقاف التحقق بخطوتين</button></form>`
+          : html`<button class="btn btn-primary" id="mfa-on" style="justify-self:start">تفعيل التحقق بخطوتين</button>`}
+      </div>
+      <form id="acc-pw" class="card card-pad stack" style="--gap:10px;margin-top:14px">
+        <b>${icon('key')} تغيير كلمة المرور</b>
+        <input class="input" type="password" name="currentPassword" placeholder="كلمة المرور الحالية" autocomplete="current-password" required>
+        <input class="input" type="password" name="newPassword" placeholder="كلمة المرور الجديدة" autocomplete="new-password" required>
+        <input class="input" type="password" name="confirmPassword" placeholder="تأكيد كلمة المرور" autocomplete="new-password" required>
+        <button class="btn" type="submit" style="justify-self:start">حفظ</button>
+      </form>`
+  });
+  m.$('#mfa-on')?.addEventListener('click', () => { m.close(); mfaSetupModal({ onDone: () => accountModal() }); });
+  m.$('#mfa-off')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    withLoading(e.submitter, async () => {
+      try { await api.post('/api/auth/mfa/disable', formData(e.target)); toast('تم إيقاف التحقق بخطوتين'); m.close(); accountModal(); } catch (err) { toastError(err); }
+    });
+  });
+  m.$('#acc-pw').addEventListener('submit', (e) => {
+    e.preventDefault();
+    withLoading(e.submitter, async () => {
+      try { await api.post('/api/auth/me/password', formData(e.target)); toast('تم تغيير كلمة المرور', 'success'); e.target.reset(); } catch (err) { toastError(err); }
+    });
+  });
+}
+
+/** Call once on boot of every signed-in shell. */
+export function enforceAccountGate(me) {
+  if (!me) return;
+  if (me.mustChangePassword) accountGate('PASSWORD_CHANGE_REQUIRED');
+  else if (me.mfaRequired) accountGate('MFA_SETUP_REQUIRED');
+}

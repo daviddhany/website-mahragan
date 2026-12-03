@@ -9,6 +9,24 @@ const { requireAuth } = require('../middleware/auth');
 const { audit } = require('../services/core');
 const { assignServantCode } = require('../services/codes');
 const seats = require('../services/churchSeats');
+const totp = require('../services/totp');
+const { securityEvent, maskIdentifier } = require('../services/securityLog');
+const { getSettings, realtime } = require('../services/core');
+
+const MAX_FAILED = 8; // per account, then locked for LOCK_MINUTES (independent of the caller's IP)
+const LOCK_MINUTES = 15;
+
+/** Counts a failed credential check; locks the account after MAX_FAILED. Returns true if it is now locked. */
+async function registerFailure(req, user, reason) {
+  if (!user) return false;
+  const r = await User.findOneAndUpdate({ _id: user._id }, { $inc: { failedLogins: 1 } }, { new: true });
+  if (r.failedLogins >= MAX_FAILED) {
+    await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockUntil: new Date(Date.now() + LOCK_MINUTES * 60000) } });
+    securityEvent('account_locked', req, { userId: user._id, identifier: maskIdentifier(user.phone), reason, summary: `قفل الحساب ${LOCK_MINUTES} دقيقة بعد ${MAX_FAILED} محاولات فاشلة` }, { persist: true });
+    return true;
+  }
+  return false;
+}
 
 const router = express.Router();
 const DUMMY_HASH = bcrypt.hashSync('timing-equalizer-password', 12);
@@ -26,6 +44,7 @@ function startSession(req, user) {
       if (err) return reject(err);
       req.session.uid = String(user._id);
       req.session.sv = user.sessionVersion || 0;
+      req.session.createdAt = Date.now(); // absolute lifetime (see middleware/auth.loadUser)
       req.session.save((e) => (e ? reject(e) : resolve()));
     });
   });
@@ -36,7 +55,8 @@ function me(req) {
   return {
     _id: u._id, fullName: u.fullName, phone: u.phone, email: u.email || '', gender: u.gender, role: u.role, servantCode: u.servantCode || '',
     roleName: req.role ? req.role.name : '', isStaff: !!(req.role && req.role.isStaff),
-    permissions: [...req.perms], district: u.district, church: u.church, createdAt: u.createdAt
+    permissions: [...req.perms], district: u.district, church: u.church, createdAt: u.createdAt,
+    mustChangePassword: !!u.mustChangePassword, mfaEnabled: !!u.mfaEnabled, mfaRequired: !!req.mfaRequired
   };
 }
 
@@ -88,24 +108,49 @@ router.post('/login', limits.login, asyncHandler(async (req, res) => {
   const password = typeof req.body.password === 'string' ? req.body.password : '';
   if (!identifier || !password) throw httpError(400, 'أدخل رقم الموبايل وكلمة المرور');
   const phone = v.phone(identifier);
-  const user = await User.findOne(phone ? { phone } : { email: identifier }).select('+passwordHash');
-  // constant-ish time: always run bcrypt
+  const user = await User.findOne(phone ? { phone } : { email: identifier }).select('+passwordHash +mfaSecret +mfaLastStep');
+  // constant-ish time: always run bcrypt, even for unknown accounts
   const ok = await bcrypt.compare(password, user ? user.passwordHash : DUMMY_HASH);
-  if (!user || !ok) throw httpError(401, 'بيانات الدخول غير صحيحة', 'BAD_CREDENTIALS');
+  if (user && user.lockUntil && user.lockUntil > new Date()) {
+    securityEvent('login_while_locked', req, { identifier: maskIdentifier(identifier) });
+    throw httpError(429, `تم إيقاف الدخول مؤقتاً بسبب محاولات كثيرة. حاول بعد ${LOCK_MINUTES} دقيقة.`, 'ACCOUNT_LOCKED');
+  }
+  if (!user || !ok) {
+    securityEvent('login_failed', req, { identifier: maskIdentifier(identifier), knownAccount: !!user, summary: 'محاولة دخول فاشلة' }, { persist: !!user });
+    const locked = await registerFailure(req, user, 'password');
+    if (locked) throw httpError(429, `تم إيقاف الدخول مؤقتاً بسبب محاولات كثيرة. حاول بعد ${LOCK_MINUTES} دقيقة.`, 'ACCOUNT_LOCKED');
+    throw httpError(401, 'بيانات الدخول غير صحيحة', 'BAD_CREDENTIALS');
+  }
   if (user.status !== 'active') {
     throw httpError(403, user.status === 'suspended' ? 'تم إيقاف هذا الحساب. تواصل مع إدارة المهرجان.' : 'هذا الحساب غير مفعّل', 'ACCOUNT_DISABLED');
   }
+  // second factor
+  if (user.mfaEnabled) {
+    const otp = v.str(req.body.otp, { max: 10 });
+    if (!otp) throw httpError(401, 'أدخل رمز التحقق من تطبيق المصادقة', 'MFA_REQUIRED');
+    let step = null;
+    try { step = totp.verify(totp.decrypt(user.mfaSecret), otp); } catch { step = null; }
+    if (step === null || step <= (user.mfaLastStep || 0)) {
+      securityEvent('mfa_failed', req, { identifier: maskIdentifier(identifier), summary: 'رمز تحقق خاطئ' }, { persist: true });
+      const locked = await registerFailure(req, user, 'otp');
+      if (locked) throw httpError(429, `تم إيقاف الدخول مؤقتاً بسبب محاولات كثيرة. حاول بعد ${LOCK_MINUTES} دقيقة.`, 'ACCOUNT_LOCKED');
+      throw httpError(401, 'رمز التحقق غير صحيح', 'MFA_INVALID');
+    }
+    user.mfaLastStep = step;
+  }
+  user.failedLogins = 0;
+  user.lockUntil = null;
   user.lastLoginAt = new Date();
   await user.save();
   await startSession(req, user);
   const roleKey = user.role;
   const redirect = roleKey === 'servant' ? '/app' : roleKey === 'secretary' ? '/desk' : '/admin';
-  res.json({ ok: true, redirect });
+  res.json({ ok: true, redirect, mustChangePassword: !!user.mustChangePassword });
 }));
 
 router.post('/logout', (req, res) => {
   req.session.destroy(() => {
-    res.clearCookie('mh.sid');
+    res.clearCookie('mh.sid', { path: '/' });
     res.json({ ok: true });
   });
 });
@@ -141,20 +186,61 @@ router.patch('/me', requireAuth, asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.post('/me/password', requireAuth, asyncHandler(async (req, res) => {
+router.post('/me/password', requireAuth, limits.login, asyncHandler(async (req, res) => {
   const { currentPassword, newPassword, confirmPassword } = req.body || {};
   const user = await User.findById(req.user._id).select('+passwordHash');
   if (typeof currentPassword !== 'string' || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    securityEvent('password_change_failed', req, { summary: 'كلمة مرور حالية خاطئة عند التغيير' });
+    await registerFailure(req, user, 'password_change');
     throw httpError(400, 'كلمة المرور الحالية غير صحيحة');
   }
   const pwErr = passwordProblem(newPassword);
   if (pwErr) throw httpError(400, pwErr);
   if (newPassword !== confirmPassword) throw httpError(400, 'كلمتا المرور غير متطابقتين');
+  if (await bcrypt.compare(newPassword, user.passwordHash)) throw httpError(400, 'اختر كلمة مرور مختلفة عن الحالية');
   user.passwordHash = await bcrypt.hash(newPassword, 12);
   user.sessionVersion += 1;
+  user.mustChangePassword = false;
   await user.save();
+  realtime.kickUser(user._id);
   await startSession(req, user);
   await audit(req, 'user.password_change', 'User', user._id, 'تغيير كلمة المرور');
+  res.json({ ok: true });
+}));
+
+/* ─────────────── Two-factor authentication (TOTP) ─────────────── */
+router.post('/mfa/setup', requireAuth, asyncHandler(async (req, res) => {
+  if (req.user.mfaEnabled) throw httpError(409, 'التحقق بخطوتين مفعّل بالفعل');
+  const secret = totp.generateSecret();
+  req.session.pendingMfa = totp.encrypt(secret); // held in the session until confirmed with a valid code
+  res.json({ secret, otpauth: totp.otpauthUri(secret, req.user.phone) });
+}));
+
+router.post('/mfa/enable', requireAuth, limits.login, asyncHandler(async (req, res) => {
+  if (!req.session.pendingMfa) throw httpError(400, 'ابدأ إعداد التحقق بخطوتين أولاً');
+  const secret = totp.decrypt(req.session.pendingMfa);
+  const step = totp.verify(secret, req.body.code);
+  if (step === null) throw httpError(400, 'الرمز غير صحيح. تأكد من توقيت الهاتف وحاول مرة أخرى');
+  await User.updateOne({ _id: req.user._id }, { $set: { mfaEnabled: true, mfaSecret: totp.encrypt(secret), mfaLastStep: step } });
+  delete req.session.pendingMfa;
+  await audit(req, 'user.mfa_enabled', 'User', req.user._id, 'تفعيل التحقق بخطوتين');
+  res.json({ ok: true });
+}));
+
+router.post('/mfa/disable', requireAuth, limits.login, asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).select('+passwordHash +mfaSecret +mfaLastStep');
+  if (!user.mfaEnabled) throw httpError(409, 'التحقق بخطوتين غير مفعّل');
+  const settings = await getSettings();
+  if (settings.requireStaffMfa && req.role && req.role.isStaff) throw httpError(403, 'التحقق بخطوتين إلزامي لحسابات الإدارة');
+  const pwOk = typeof req.body.password === 'string' && await bcrypt.compare(req.body.password, user.passwordHash);
+  let step = null;
+  try { step = totp.verify(totp.decrypt(user.mfaSecret), req.body.code); } catch { step = null; }
+  if (!pwOk || step === null || step <= (user.mfaLastStep || 0)) {
+    await registerFailure(req, user, 'mfa_disable');
+    throw httpError(400, 'كلمة المرور أو الرمز غير صحيح');
+  }
+  await User.updateOne({ _id: user._id }, { $set: { mfaEnabled: false, mfaSecret: null, mfaLastStep: 0 } });
+  await audit(req, 'user.mfa_disabled', 'User', user._id, 'إيقاف التحقق بخطوتين');
   res.json({ ok: true });
 }));
 

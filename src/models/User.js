@@ -22,6 +22,15 @@ const userSchema = new Schema(
     statusReason: { type: String, default: '' },
     // Bumped on suspension / password change → invalidates existing sessions.
     sessionVersion: { type: Number, default: 0 },
+    // brute-force protection (per account, independent of IP)
+    failedLogins: { type: Number, default: 0 },
+    lockUntil: { type: Date, default: null },
+    // set when an admin issues a temporary password: every API except changing it is blocked
+    mustChangePassword: { type: Boolean, default: false },
+    // TOTP two-factor (staff). Seed stored AES-256-GCM encrypted, never returned by the API.
+    mfaEnabled: { type: Boolean, default: false },
+    mfaSecret: { type: String, default: null, select: false },
+    mfaLastStep: { type: Number, default: 0, select: false }, // blocks OTP replay
     lastLoginAt: { type: Date, default: null }
   },
   { timestamps: true }
