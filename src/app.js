@@ -103,6 +103,12 @@ function createApp() {
     if (req.user.role !== 'servant') return res.redirect(req.user.role === 'secretary' ? '/desk' : '/admin');
     next();
   }, page('app.html'));
+  // print-ready reports (Save as PDF); data still comes from permission-checked APIs
+  app.get('/admin/print/squads', (req, res, next) => {
+    if (!req.user) return loginRedirect(req, res);
+    if (!req.role || !req.role.isStaff || !(can(req, 'registrations.view') || can(req, 'registrations.manage'))) return res.redirect('/admin');
+    next();
+  }, page('print.html'));
   app.get(['/admin', '/admin/*'], (req, res, next) => {
     if (!req.user) return loginRedirect(req, res);
     if (!req.role || !req.role.isStaff) return res.redirect('/app');

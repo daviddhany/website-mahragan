@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>تقرير الفرق المشاركة · مهرجان الكرازة</title>
+  <link rel="icon" href="/img/mark.svg">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/print.css">
+  <script type="module" src="/js/print.js"></script>
+</head>
+<body class="print-page">
+  <div class="print-toolbar no-print">
+    <a class="btn btn-ghost btn-sm" href="/admin#/squads">رجوع</a>
+    <span id="pt-status" class="small muted">جاري تجهيز التقرير…</span>
+    <span class="spacer"></span>
+    <label class="check small"><input type="checkbox" id="pt-one"> كل فريق في صفحة</label>
+    <label class="check small"><input type="checkbox" id="pt-phones" checked> إظهار أرقام الموبايل</label>
+    <button class="btn btn-primary btn-sm" id="pt-print" disabled>حفظ PDF / طباعة</button>
+  </div>
+  <main id="report"></main>
+</body>
+</html>

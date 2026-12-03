@@ -728,7 +728,13 @@ async function registrations() {
 }
 async function squadsPage() {
   const L = await getLookups();
-  top('الفرق المشاركة', can('reports.export') ? html`<a class="btn btn-sm" href="/api/admin/export/squads?format=xlsx">${icon('download')} Excel</a>` : '');
+  top('الفرق المشاركة', html`<button class="btn btn-primary btn-sm" id="squads-pdf">${icon('file')} PDF</button>${can('reports.export') ? html`<a class="btn btn-sm" href="/api/admin/export/squads?format=xlsx">${icon('download')} Excel</a>` : ''}`);
+  // PDF follows the filters currently applied on the page
+  $('#squads-pdf').addEventListener('click', () => {
+    const p = {};
+    view.querySelectorAll('#filters [name]').forEach((el) => { if (el.value) p[el.name] = el.value; });
+    window.open(`/admin/print/squads${qs(p)}`, '_blank', 'noopener');
+  });
   await tablePage({
     endpoint: '/api/admin/squads',
     extraTop: html`<div class="panel-note small" style="margin-bottom:14px">${icon('info')}<span>كل فريق في نشاط جماعي له كود فريد: <b>كود الكنيسة + كود النشاط + رقم الفريق</b>. مثال: E02FB01 = أول فريق كرة قدم لكنيسة E02.</span></div>`,
@@ -742,7 +748,7 @@ async function squadsPage() {
       body: html`<dl class="kv"><dt>النشاط</dt><dd>${s.activity?.name} · ${s.team?.name}</dd><dt>الكنيسة</dt><dd>${s.church?.name} · ${s.district?.name || ''}</dd>
         <dt>الخادم</dt><dd>${s.servant?.fullName} <span class="code-tag">${s.servant?.servantCode || ''}</span></dd><dt>الأعضاء</dt><dd>${s.memberCount} / ${s.activity?.squadSize?.max || '—'}</dd></dl>
         <hr class="divider">${s.members.length ? html`<ol style="margin:0;padding-inline-start:20px">${s.members.map((c) => html`<li>${c?.fullName} <span class="tiny muted">${GENDER[c?.gender] || ''} ${c?.phone ? html`· ${phone(c.phone)}` : ''}</span></li>`)}</ol>` : empty('لا يوجد أعضاء بعد', '', 'users')}`,
-      foot: html`<button class="btn btn-primary" data-close>إغلاق</button>`
+      foot: html`<a class="btn btn-soft" href="/admin/print/squads${qs({ q: s.code, auto: 1 })}" target="_blank" rel="noopener">${icon('file')} PDF للفريق</a><button class="btn btn-primary" data-close>إغلاق</button>`
     }),
     columns: [
       { label: 'كود الفريق', render: (s) => html`<b class="code-tag" style="font-size:1rem">${s.code}</b>` },

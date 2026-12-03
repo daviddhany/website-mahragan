@@ -1,0 +1,35 @@
+/* Print-ready teams report (A4, RTL). Screen = preview; print = the PDF. */
+.print-page { background: #eef1f0; }
+.print-toolbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 18px; background: #fff; border-bottom: 1px solid var(--line); }
+#report { width: min(210mm, 100%); margin: 18px auto 40px; background: #fff; padding: 14mm 12mm; box-shadow: var(--shadow); color: #111; font-size: 12.5px; }
+.rp-head { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; padding-bottom: 10px; border-bottom: 3px solid var(--nile-700); }
+.rp-head h1 { margin: 0; font-size: 21px; color: var(--nile-900); }
+.rp-sub { color: #555; font-size: 12px; }
+.rp-totals { font-size: 13px; background: var(--nile-50); border: 1px solid var(--nile-200); border-radius: 10px; padding: 6px 12px; white-space: nowrap; }
+.rp-note { color: #666; font-size: 11px; margin: 8px 0 14px; }
+.rp-team { border: 1px solid #cfd8d7; border-radius: 10px; margin-bottom: 12px; overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
+.rp-team-head { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 8px 12px; background: #f3f7f6; border-bottom: 1px solid #cfd8d7; }
+.rp-code { font-family: var(--font-display); font-weight: 700; font-size: 20px; color: var(--nile-700); direction: ltr; letter-spacing: .04em; background: #fff; border: 2px solid var(--nile-700); border-radius: 8px; padding: 2px 10px; }
+.rp-meta { line-height: 1.6; font-size: 12px; }
+.rp-meta b { font-size: 13.5px; }
+.rp-count { text-align: center; font-size: 12px; }
+.rp-count b { font-size: 20px; font-family: var(--font-display); }
+.rp-count small { display: block; color: #666; }
+.rp-table { width: 100%; border-collapse: collapse; }
+.rp-table th, .rp-table td { border-bottom: 1px solid #e2e8e7; padding: 5px 10px; text-align: start; }
+.rp-table th { font-size: 11px; color: #555; background: #fafcfc; }
+.rp-table tr:last-child td { border-bottom: 0; }
+.rp-empty { padding: 12px; color: #777; text-align: center; }
+.rp-foot { margin-top: 18px; padding-top: 8px; border-top: 1px solid #ddd; color: #888; font-size: 10px; text-align: center; }
+
+@page { size: A4; margin: 12mm 10mm; }
+@media print {
+  .no-print { display: none !important; }
+  html, body.print-page { background: #fff !important; }
+  #report { width: auto; margin: 0; padding: 0; box-shadow: none; }
+  .page-break { break-after: page; page-break-after: always; }
+  .page-break:last-of-type { break-after: auto; page-break-after: auto; }
+  .rp-team-head, .rp-table th, .rp-totals { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* site-wide animations off in print */
+  * { animation: none !important; transition: none !important; }
+}
