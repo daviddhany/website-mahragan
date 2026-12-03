@@ -1,9 +1,9 @@
 'use strict';
 const express = require('express');
 const ExcelJS = require('exceljs');
-const { User, Order, Payment, ChildRegistration, Team, SupportConversation, Child, Church } = require('../../models');
+const { User, Order, Payment, ChildRegistration, Team, SupportConversation, Child, Church, Squad } = require('../../models');
 const { getSettings } = require('../../services/core');
-const { seatStatus } = require('../../services/churchSeats');
+const { seatStatus, GRADES } = require('../../services/churchSeats');
 const { asyncHandler, httpError } = require('../../utils/http');
 const { requirePerm } = require('../../middleware/auth');
 const { describe } = require('../../services/capacity');
@@ -16,8 +16,12 @@ const PAY_LABEL = { awaiting_payment: 'في انتظار الدفع', pending_ve
 const GENDER = { male: 'ذكر', female: 'أنثى' };
 
 async function capacityRows() {
-  const teams = await Team.find().populate('activity', 'name').sort({ activity: 1, sortOrder: 1 }).lean();
-  return teams.map((t) => ({ _id: t._id, activity: t.activity ? t.activity.name : '', team: t.name, isActive: t.isActive, price: t.price, ...describe(t) }));
+  const teams = await Team.find().populate({ path: 'activity', select: 'name coverImage sortOrder isActive category', populate: { path: 'category', select: 'color icon' } }).lean();
+  teams.sort((a, b) => ((a.activity?.sortOrder || 0) - (b.activity?.sortOrder || 0)) || String(a.activity?._id).localeCompare(String(b.activity?._id)) || (a.sortOrder - b.sortOrder));
+  return teams.map((t) => ({
+    _id: t._id, activityId: t.activity ? t.activity._id : null, activity: t.activity ? t.activity.name : '', team: t.name, isActive: t.isActive && !!(t.activity && t.activity.isActive), price: t.price,
+    color: t.activity?.category?.color || '#0F5257', icon: t.activity?.category?.icon || 'sparkle', cover: t.activity?.coverImage?.url || '', ...describe(t)
+  }));
 }
 
 /* ─────────────── Dashboard overview ─────────────── */
@@ -64,7 +68,8 @@ router.get('/overview', requirePerm('dashboard.view'), asyncHandler(async (req, 
     registrationsDaily: days,
     topActivities: regByActivity,
     support: { open: openSupport, waiting: waitingSupport },
-    capacityAlerts: cap.filter((t) => t.isActive && (t.isFull || t.overCapacity || (t.utilization !== null && t.utilization >= 85))).slice(0, 10)
+    capacityAlerts: cap.filter((t) => t.isActive && (t.isFull || t.overCapacity || (t.utilization !== null && t.utilization >= 85))).slice(0, 10),
+    capacityGrid: cap.filter((t) => t.isActive)
   });
 }));
 
@@ -110,9 +115,9 @@ const fmtDate = (d) => (d ? new Date(d).toLocaleString('ar-EG-u-nu-latn', { time
 const DATASETS = {
   servants: {
     title: 'الخدام',
-    columns: ['كود الخادم', 'الاسم', 'الموبايل', 'النوع', 'المنطقة', 'الكنيسة', 'الحالة', 'تاريخ التسجيل'],
+    columns: ['كود الخادم', 'الاسم', 'الموبايل', 'النوع', 'الصف الذي يخدمه', 'المنطقة', 'الكنيسة', 'الحالة', 'تاريخ التسجيل'],
     rows: async () => (await User.find({ role: 'servant' }).populate('district', 'name').populate('church', 'name').sort({ servantCode: 1 }).lean())
-      .map((u) => [u.servantCode || '', u.fullName, u.phone, GENDER[u.gender] || '', u.district ? u.district.name : '', u.church ? u.church.name : '', ({ active: 'نشط', suspended: 'موقوف', deactivated: 'معطّل' }[u.status] || u.status), fmtDate(u.createdAt)])
+      .map((u) => [u.servantCode || '', u.fullName, u.phone, GENDER[u.gender] || '', GRADES[u.grade] || '', u.district ? u.district.name : '', u.church ? u.church.name : '', ({ active: 'نشط', suspended: 'موقوف', deactivated: 'معطّل' }[u.status] || u.status), fmtDate(u.createdAt)])
   },
   orders: {
     title: 'الطلبات',
@@ -131,17 +136,32 @@ const DATASETS = {
   },
   registrations: {
     title: 'تسجيلات المخدومين',
-    columns: ['كود الخادم في النشاط', 'اسم المخدوم', 'النوع', 'موبايل المخدوم', 'النشاط', 'الفريق', 'الخادم', 'موبايل الخادم', 'الكنيسة', 'المنطقة', 'رقم الطلب', 'شهادة ميلاد', 'بيانات إضافية', 'تاريخ التسجيل'],
+    columns: ['كود الخادم في النشاط', 'كود الفريق', 'اسم المخدوم', 'النوع', 'موبايل المخدوم', 'النشاط', 'الفريق', 'الخادم', 'موبايل الخادم', 'الكنيسة', 'المنطقة', 'رقم الطلب', 'شهادة ميلاد', 'بيانات إضافية', 'تاريخ التسجيل'],
     rows: async () => (await ChildRegistration.find({ status: 'registered' }).populate('child', 'fullName phone').populate('activity', 'name code').populate('team', 'name')
-      .populate('servant', 'fullName phone servantCode').populate('church', 'name').populate('district', 'name').populate('order', 'orderNumber').sort({ activity: 1, team: 1 }).lean())
-      .map((r) => [activityServantCode(r.servant && r.servant.servantCode, r.activity && r.activity.code), r.child ? r.child.fullName : '', GENDER[r.gender], r.child ? r.child.phone : '', r.activity ? r.activity.name : '', r.team ? r.team.name : '',
+      .populate('servant', 'fullName phone servantCode').populate('squad', 'code').populate('church', 'name').populate('district', 'name').populate('order', 'orderNumber').sort({ activity: 1, team: 1 }).lean())
+      .map((r) => [activityServantCode(r.servant && r.servant.servantCode, r.activity && r.activity.code), r.squad ? r.squad.code : '', r.child ? r.child.fullName : '', GENDER[r.gender], r.child ? r.child.phone : '', r.activity ? r.activity.name : '', r.team ? r.team.name : '',
         r.servant ? r.servant.fullName : '', r.servant ? r.servant.phone : '', r.church ? r.church.name : '', r.district ? r.district.name : '',
         r.order ? r.order.orderNumber : '', r.birthCertificate ? 'نعم' : 'لا',
         Object.entries(r.extra || {}).map(([k, val]) => `${k}: ${val}`).join(' | '), fmtDate(r.createdAt)])
   },
+  squads: {
+    title: 'الفرق المشاركة',
+    columns: ['كود الفريق', 'النشاط', 'الفئة', 'الكنيسة', 'المنطقة', 'الخادم', 'كود الخادم', 'عدد الأعضاء', 'الحد الأقصى', 'الأعضاء'],
+    rows: async () => {
+      const [squads, members] = await Promise.all([
+        Squad.find().sort({ code: 1 }).populate('activity', 'name squadSize').populate('team', 'name').populate('church', 'name')
+          .populate('district', 'name').populate('servant', 'fullName servantCode').lean(),
+        ChildRegistration.find({ status: 'registered', squad: { $ne: null } }).populate('child', 'fullName').select('squad child').lean()
+      ]);
+      const by = new Map();
+      members.forEach((m) => { const k = String(m.squad); if (!by.has(k)) by.set(k, []); by.get(k).push(m.child ? m.child.fullName : ''); });
+      return squads.map((s) => [s.code, s.activity?.name || '', s.team?.name || '', s.church?.name || '', s.district?.name || '', s.servant?.fullName || '',
+        s.servant?.servantCode || '', s.memberCount, s.activity?.squadSize?.max || '', (by.get(String(s._id)) || []).join(' | ')]);
+    }
+  },
   churches: {
     title: 'الكنائس',
-    columns: ['المنطقة', 'كود المنطقة', 'الكنيسة', 'كود الكنيسة', 'خدام (ذكور)', 'حد الذكور', 'خادمات (إناث)', 'حد الإناث', 'تسجيلات المخدومين', 'الحالة'],
+    columns: ['المنطقة', 'كود الكنيسة', 'الكنيسة', 'خدام أولى', 'خدام ثانية', 'خدام ثالثة', 'خادمات أولى', 'خادمات ثانية', 'خادمات ثالثة', 'الحد لكل صف', 'تسجيلات المخدومين', 'الحالة'],
     rows: async () => {
       const settings = await getSettings(true);
       const [churches, regs] = await Promise.all([
@@ -153,8 +173,9 @@ const DATASETS = {
         .sort((a, b) => ((a.district?.sortOrder || 0) - (b.district?.sortOrder || 0)) || String(a.code).localeCompare(String(b.code)))
         .map((c) => {
           const st = seatStatus(c, settings);
-          return [c.district?.name || '', c.district?.code || '', c.name, c.code || '', st.male.used, st.male.limit, st.female.used, st.female.limit,
-            rm.get(String(c._id)) || 0, c.isActive ? 'مفعّلة' : 'متوقفة'];
+          return [c.district?.name || '', `${c.district?.code || ''}${c.code || ''}`, c.name,
+            st.male.grades[1].used, st.male.grades[2].used, st.male.grades[3].used, st.female.grades[1].used, st.female.grades[2].used, st.female.grades[3].used,
+            st.male.grades[1].limit, rm.get(String(c._id)) || 0, c.isActive ? 'مفعّلة' : 'متوقفة'];
         });
     }
   },
@@ -243,7 +264,7 @@ router.get('/export/all', requirePerm('reports.export'), asyncHandler(async (req
   wb.created = new Date();
   addSheet(wb, 'ملخص', ['البند', 'القيمة'], clean(await summaryRows()));
   let total = 0;
-  for (const key of ['churches', 'servants', 'orders', 'payments', 'registrations', 'children', 'capacity']) {
+  for (const key of ['churches', 'servants', 'orders', 'payments', 'registrations', 'squads', 'children', 'capacity']) {
     const ds = DATASETS[key];
     const rows = clean(await ds.rows());
     total += rows.length;

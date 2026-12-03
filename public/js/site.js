@@ -1,5 +1,5 @@
 // Public site: landing, marketplace, activity details, login, register, help.
-import { html, mount, $, api, icon, getMe, toast, toastError, withLoading, formData, showFieldErrors, empty } from './core.js';
+import { html, mount, $, $$, api, icon, getMe, toast, toastError, withLoading, formData, showFieldErrors, empty } from './core.js';
 import { renderMarket, renderActivity } from './market.js';
 
 const main = $('#main');
@@ -107,6 +107,9 @@ async function register(me) {
       <div class="field"><span class="label">النوع</span>
         <div class="segmented" role="radiogroup"><label><input type="radio" name="gender" value="male"><span>خادم</span></label><label><input type="radio" name="gender" value="female"><span>خادمة</span></label></div>
         <input type="hidden" name="gender_ph"><span class="error-text" data-for="gender"></span></div>
+      <div class="field span-all"><span class="label">الصف الذي تخدمه</span>
+        <div class="segmented" role="radiogroup" id="grade-seg"><label><input type="radio" name="grade" value="1"><span>أولى إعدادي</span></label><label><input type="radio" name="grade" value="2"><span>ثانية إعدادي</span></label><label><input type="radio" name="grade" value="3"><span>ثالثة إعدادي</span></label></div>
+        <span class="hint">لكل كنيسة خادم واحد وخادمة واحدة لكل صف.</span><span class="error-text" data-for="grade"></span></div>
       <div class="field"><label for="district">المنطقة</label><select class="input" id="district" name="district" required><option value="">جاري التحميل…</option></select><span class="error-text"></span></div>
       <div class="field"><label for="church">الكنيسة</label><select class="input" id="church" name="church" required disabled><option value="">اختر المنطقة أولاً</option></select><span class="error-text"></span></div>
       <div class="field"><label for="password">كلمة المرور</label><input class="input" id="password" name="password" type="password" autocomplete="new-password" required><span class="hint">8 أحرف على الأقل تحتوي حروفاً وأرقاماً</span><span class="error-text"></span></div>
@@ -123,19 +126,30 @@ async function register(me) {
     const districts = await api.get('/api/public/districts');
     dSel.innerHTML = html`<option value="">اختر المنطقة</option>${districts.map((d) => html`<option value="${d._id}">${d.name}</option>`)}`.s;
   } catch (e) { toastError(e); }
-  // churches are marked full per gender (limit of servants / servant-women per church)
+  // a church is unavailable when its place for the chosen gender + school year is taken
   let churches = [];
-  const genderNow = () => ($('#reg-form').querySelector('[name=gender]:checked') || {}).value;
+  const YEAR = { 1: 'أولى', 2: 'ثانية', 3: 'ثالثة' };
+  const pick = (n) => ($('#reg-form').querySelector(`[name=${n}]:checked`) || {}).value;
   const renderChurches = () => {
-    const g = genderNow();
+    const g = pick('gender');
+    const y = Number(pick('grade'));
     const keep = cSel.value;
-    const open = churches.filter((c) => !g || !c.full[g]);
-    cSel.innerHTML = html`<option value="">${!churches.length ? 'لا توجد كنائس مفعّلة بهذه المنطقة' : open.length ? 'اختر الكنيسة' : 'كل الكنائس مكتملة لهذا النوع'}</option>
+    const isFull = (c) => (g && y ? !c.free[g].includes(y) : g ? c.full[g] : false);
+    const open = churches.filter((c) => !isFull(c));
+    cSel.innerHTML = html`<option value="">${!churches.length ? 'لا توجد كنائس مفعّلة بهذه المنطقة' : open.length ? 'اختر الكنيسة' : 'كل الكنائس مكتملة لهذا الاختيار'}</option>
       ${churches.map((c) => {
-        const full = g && c.full[g];
-        return html`<option value="${c._id}" ${full ? 'disabled' : ''} ${keep === String(c._id) && !full ? 'selected' : ''}>${c.name}${full ? ` — مكتملة (${g === 'male' ? 'خدام' : 'خادمات'})` : ''}</option>`;
+        const full = isFull(c);
+        const why = g && y ? `يوجد ${g === 'male' ? 'خادم' : 'خادمة'} لصف ${YEAR[y]}` : `مكتملة (${g === 'male' ? 'خدام' : 'خادمات'})`;
+        return html`<option value="${c._id}" ${full ? 'disabled' : ''} ${keep === String(c._id) && !full ? 'selected' : ''}>${c.name}${full ? ` — ${why}` : ''}</option>`;
       })}`.s;
     cSel.disabled = !churches.length;
+    // also grey out years already taken in the selected church
+    const ch = churches.find((c) => String(c._id) === cSel.value);
+    $$('#grade-seg input').forEach((r) => {
+      const taken = !!(ch && g && !ch.free[g].includes(Number(r.value)));
+      r.closest('label').classList.toggle('is-taken', taken);
+      r.closest('label').title = taken ? 'هذا الصف مأخوذ في الكنيسة المختارة' : '';
+    });
   };
   dSel.addEventListener('change', async () => {
     cSel.disabled = true;
@@ -144,7 +158,7 @@ async function register(me) {
     churches = await api.get(`/api/public/districts/${dSel.value}/churches`).catch(() => []);
     renderChurches();
   });
-  $('#reg-form').addEventListener('change', (e) => { if (e.target.name === 'gender' && churches.length) renderChurches(); });
+  $('#reg-form').addEventListener('change', (e) => { if (['gender', 'grade', 'church'].includes(e.target.name) && churches.length) renderChurches(); });
 
   $('#reg-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -160,6 +174,7 @@ async function register(me) {
         const errors = err.data?.details || {};
         showFieldErrors(form, errors);
         if (errors.gender) form.querySelector('[data-for=gender]').textContent = errors.gender;
+        if (errors.grade) form.querySelector('[data-for=grade]').textContent = errors.grade;
         $('#reg-err').hidden = false;
         $('#reg-err').textContent = err.message;
       }

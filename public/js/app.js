@@ -6,6 +6,8 @@ import {
 } from './core.js';
 import { renderMarket, renderActivity } from './market.js';
 import { SupportClient } from './support-client.js';
+import { bindPill, countUp } from './motion.js';
+let tabsPill = null;
 
 const view = $('#view');
 let me;
@@ -22,6 +24,7 @@ function setActive() {
   const map = { '#/activity': '#/market', '#/children': '#/register', '#/checkout': '#/orders', '#/cart': '#/market' };
   const active = map[key] || key;
   $$('#tabs a, #bottom-nav a').forEach((a) => a.classList.toggle('is-active', a.getAttribute('href') === active));
+  tabsPill?.sync();
   scrollTo({ top: 0 });
 }
 
@@ -329,10 +332,25 @@ function slotCard(s, i) {
     <div class="row-between small"><span>مسجّل <b class="num">${s.registered}</b> من <span class="num">${s.quantity}</span></span><span class="muted">طلب <span class="num">${s.orderNumber}</span></span></div>
     ${deadline(s.registrationDeadline, 'التسجيل حتى')}
     ${s.requiresBirthCertificate ? html`<span class="tiny muted">${icon('file')} يتطلب شهادة ميلاد</span>` : ''}
+    ${s.participation === 'team' ? html`<div class="squad-list">
+      <div class="row-between small"><b>${icon('users')} فرقك (حتى ${s.squadSize.max} أعضاء للفريق)</b></div>
+      ${s.squads.length ? s.squads.map((q) => html`<div class="squad-chip" title="${q.members.join('، ')}">
+          <b class="code-tag">${q.code}</b><span class="tiny muted">${q.memberCount}/${s.squadSize.max} أعضاء</span>
+          <div class="meter ${q.memberCount >= s.squadSize.max ? '' : 'warn'}" style="height:5px"><i style="width:${Math.round((q.memberCount / s.squadSize.max) * 100)}%"></i></div></div>`)
+        : html`<div class="tiny muted">لم تُنشئ فرقاً بعد — سيُنشأ الفريق الأول عند تسجيل أول مخدوم.</div>`}
+    </div>` : ''}
     ${s.eligible ? html`<button class="btn btn-primary btn-block" data-slot="${i}">${icon('plus')} تسجيل مخدوم (${s.remaining} متبقي)</button>`
       : html`<div class="panel-note ${s.remaining === 0 ? 'success' : 'warn'} small">${s.remaining === 0 ? 'اكتمل تسجيل هذا العنصر' : s.blockedReason}</div>`}
     ${s.teamFull && s.eligible ? html`<div class="panel-note warn small">الفريق ممتلئ حالياً، قد يتعذّر التسجيل.</div>` : ''}
   </div>`;
+}
+
+/** Team picker options: existing teams of this division (full ones disabled) + "new team". */
+function squadOptions(slot) {
+  const max = slot.squadSize.max;
+  const open = slot.squads.filter((q) => q.memberCount < max);
+  return html`${slot.squads.map((q) => html`<option value="${q._id}" ${q.memberCount >= max ? 'disabled' : ''} ${open[0] && open[0]._id === q._id ? 'selected' : ''}>${q.code} — ${q.memberCount}/${max} أعضاء${q.memberCount >= max ? ' (مكتمل)' : ''}</option>`)}
+    <option value="__new" ${open.length ? '' : 'selected'}>➕ فريق جديد</option>`;
 }
 
 function registrationForm(slot, children) {
@@ -355,6 +373,9 @@ function registrationForm(slot, children) {
           <label><input type="radio" name="gender" value="female" ${fixedGender === 'female' ? 'checked' : ''} ${fixedGender === 'male' ? 'disabled' : ''}><span>أنثى</span></label></div></div>
         <div class="field"><label for="c-phone">رقم الموبايل ${settings.childPhoneRequired ? '*' : '(اختياري)'}</label><input class="input" id="c-phone" name="phone" dir="ltr" inputmode="tel" placeholder="01xxxxxxxxx"></div>
       </div>
+      ${slot.participation === 'team' ? html`<div class="field"><label for="c-squad">الفريق *</label>
+        <select class="input" id="c-squad" name="squadId" required>${squadOptions(slot)}</select>
+        <span class="hint">كل فريق له كود خاص (كود الكنيسة + كود النشاط + رقم الفريق). الحد الأقصى ${slot.squadSize.max} أعضاء.</span></div>` : ''}
       ${extraFields.length ? html`<div class="form-grid">${extraFields}</div>` : ''}
       ${slot.requiresBirthCertificate ? html`<div class="field"><span class="label">شهادة الميلاد * <span class="tiny muted">(مطلوبة لأنشطة الرياضة · تُحفظ بشكل خاص ولا تظهر إلا للإدارة)</span></span>${dropzone('birthCertificate', 'ارفع صورة شهادة الميلاد', 'image/*,application/pdf', true)}</div>` : ''}
       <div class="panel-note danger" id="cf-err" hidden></div>
@@ -366,8 +387,20 @@ function registrationForm(slot, children) {
   if (dz) bindDropzone(dz);
   const sel = form.querySelector('[name=childId]');
   sel?.addEventListener('change', () => { m.$('#new-child').hidden = !!sel.value; });
+  const squadSel = form.querySelector('[name=squadId]');
+  // "فريق جديد" creates the next team code on the server, then selects it
+  const ensureSquad = async () => {
+    if (!squadSel || squadSel.value !== '__new') return;
+    const q = await api.post('/api/me/squads', { orderId: slot.orderId, itemId: slot.itemId });
+    if (!slot.squads.some((x) => String(x._id) === String(q._id))) slot.squads.push({ ...q, members: [] });
+    squadSel.innerHTML = squadOptions(slot).s;
+    squadSel.value = q._id;
+    toast(`تم إنشاء الفريق ${q.code}`, 'success');
+  };
+  squadSel?.addEventListener('change', () => ensureSquad().catch(toastError));
   const submit = (again) => (e) => withLoading(e.currentTarget, async () => {
     m.$('#cf-err').hidden = true;
+    try { await ensureSquad(); } catch (err) { m.$('#cf-err').hidden = false; m.$('#cf-err').textContent = err.message; return; }
     const fd = new FormData(form);
     fd.append('orderId', slot.orderId);
     fd.append('itemId', slot.itemId);
@@ -376,6 +409,13 @@ function registrationForm(slot, children) {
       await api('POST', '/api/me/registrations', fd);
       toast('تم تسجيل المخدوم بنجاح', 'success');
       slot.remaining -= 1; slot.registered += 1;
+      if (squadSel) {
+        const q = slot.squads.find((x) => String(x._id) === squadSel.value);
+        if (q) q.memberCount += 1;
+        const keep = squadSel.value;
+        squadSel.innerHTML = squadOptions(slot).s;
+        squadSel.value = slot.squads.find((x) => String(x._id) === keep && x.memberCount < slot.squadSize.max) ? keep : squadSel.options[0].value;
+      }
       if (again && slot.remaining > 0) {
         form.reset(); if (dz) dz.querySelector('.preview')?.remove();
         m.$('#new-child').hidden = false;
@@ -398,9 +438,9 @@ async function myChildren() {
   mount(view, html`<a class="back-link" href="#/register">${icon('arrow')} تسجيل المخدومين</a>
     ${pageTitle('مخدوميني المسجلين', `${active.length} تسجيل نشط`)}
     <div class="card">${active.length ? html`<div class="table-wrap"><table class="table stack-sm">
-      <thead><tr><th>المخدوم</th><th>النشاط</th><th>الفريق</th><th>الكود</th><th>الطلب</th><th>المستندات</th><th></th></tr></thead>
+      <thead><tr><th>المخدوم</th><th>النشاط</th><th>الفئة</th><th>الكود</th><th>الطلب</th><th>المستندات</th><th></th></tr></thead>
       <tbody>${active.map((r) => html`<tr><td data-label="المخدوم"><b>${r.child?.fullName}</b><div class="tiny muted">${GENDER[r.child?.gender]} ${r.child?.phone ? html`· ${phone(r.child.phone)}` : ''}</div></td>
-        <td data-label="النشاط">${r.activity?.name}</td><td data-label="الفريق">${r.team?.name}</td><td data-label="الكود"><b class="num">${r.participantCode || '—'}</b></td><td data-label="الطلب" class="num">${r.order?.orderNumber}</td>
+        <td data-label="النشاط">${r.activity?.name}</td><td data-label="الفريق">${r.team?.name}</td><td data-label="الكود"><b class="code-tag">${r.squadCode || r.participantCode || '—'}</b>${r.squadCode ? html`<div class="tiny muted">فريق</div>` : ''}</td><td data-label="الطلب" class="num">${r.order?.orderNumber}</td>
         <td data-label="المستندات">${r.hasBirthCertificate ? html`<a class="small" href="/api/files/birth-certificate/${r._id}" target="_blank" rel="noopener">${icon('file')} شهادة الميلاد</a>` : html`<span class="tiny muted">—</span>`}</td>
         <td class="actions">${r.editable ? html`<button class="btn btn-ghost btn-sm" data-edit="${r._id}">${icon('edit')} تعديل</button><button class="btn btn-ghost btn-sm" data-cancel="${r._id}" style="color:var(--danger)">إلغاء</button>` : html`<span class="badge plain">${icon('lock')} مغلق</span>`}</td></tr>`)}</tbody>
     </table></div>` : empty('لا يوجد مخدومين مسجلين', 'سجّل مخدوميك في الأماكن المدفوعة', 'child', html`<a class="btn btn-primary" href="#/register">تسجيل المخدومين</a>`)}</div>`);
@@ -448,6 +488,7 @@ async function profile() {
       <form class="card card-pad stack" id="pf">
         <h3>بياناتي</h3>
         <div class="field"><label>الاسم ثلاثي</label><input class="input" name="fullName" value="${me.fullName}" required></div>
+        <div class="field"><label>الصف الذي تخدمه</label><input class="input" value="${{ 1: 'أولى إعدادي', 2: 'ثانية إعدادي', 3: 'ثالثة إعدادي' }[me.grade] || '—'}" disabled><span class="hint">لتغيير الصف تواصل مع إدارة المهرجان</span></div>
         <div class="field"><label>كود الخادم</label><input class="input num" value="${me.servantCode || '—'}" dir="ltr" disabled><span class="hint">يتكون من كود المنطقة + كود الكنيسة + رقمك في الكنيسة، ويظل ثابتاً</span></div>
         <div class="field"><label>رقم الموبايل</label><input class="input" value="${me.phone}" dir="ltr" disabled><span class="hint">لتغيير الرقم تواصل مع الدعم</span></div>
         <div class="field"><label>المنطقة</label><select class="input" id="pf-d"></select></div>
@@ -470,8 +511,8 @@ async function profile() {
     const cs = await api.get(`/api/public/districts/${dSel.value}/churches`);
     cSel.innerHTML = cs.map((c) => {
       const mine = String(c._id) === String(me.church);
-      const full = !mine && c.full && c.full[me.gender];
-      return html`<option value="${c._id}" ${mine ? 'selected' : ''} ${full ? 'disabled' : ''}>${c.name}${full ? ' — مكتملة' : ''}</option>`.s;
+      const full = !mine && (me.grade ? !(c.free && c.free[me.gender] || []).includes(me.grade) : c.full && c.full[me.gender]);
+      return html`<option value="${c._id}" ${mine ? 'selected' : ''} ${full ? 'disabled' : ''}>${c.name}${full ? ' — صفك مكتمل فيها' : ''}</option>`.s;
     }).join('');
   };
   dSel.addEventListener('change', loadChurches);
@@ -517,6 +558,8 @@ function toggleSupportPanel() {
   $('#hello').textContent = `أهلاً ${me.fullName.split(' ')[0]}`;
   mount('#tabs', html`${NAV.map(([h, i, l]) => html`<a href="${h}">${icon(i)} ${l}</a>`)}`);
   mount('#bottom-nav', html`${NAV.map(([h, i, l]) => html`<a href="${h}">${icon(i)}<span>${l.split(' ')[0]}</span></a>`)}`);
+  tabsPill = bindPill($('#tabs'), { variant: 'fill', selector: 'a.is-active' });
+  new MutationObserver(() => countUp(view)).observe(view, { childList: true, subtree: true });
   $('#profile-btn').innerHTML = icon('user').s;
   setUnread(0);
   $('#support-fab').addEventListener('click', toggleSupportPanel);

@@ -47,6 +47,12 @@ const activitySchema = new Schema(
     // inherit → follow category.requiresBirthCertificate
     birthCertificate: { type: String, enum: ['inherit', 'required', 'not_required'], default: 'inherit' },
     childFields: [childFieldSchema],
+    // individual → each child competes alone; team → children are grouped into participating teams (Squad)
+    participation: { type: String, enum: ['individual', 'team'], default: 'individual' },
+    squadSize: {
+      min: { type: Number, default: 1, min: 1, max: 100 },
+      max: { type: Number, default: 10, min: 1, max: 100 }
+    },
     sortOrder: { type: Number, default: 0 },
     isActive: { type: Boolean, default: true, index: true }
   },

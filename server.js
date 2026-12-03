@@ -9,7 +9,11 @@ async function start() {
   await ensureDefaultRoles();
   const issued = await require('./src/services/codes').ensureCodes();
   if (issued) console.log(`✓ Issued ${issued} missing servant code(s)`);
+  const gradesSet = await require('./src/services/churchSeats').backfillGrades();
+  if (gradesSet) console.log(`✓ Assigned a school year to ${gradesSet} existing servant(s)`);
   await require('./src/services/churchSeats').recountSeats();
+  const grouped = await require('./src/services/squads').autoAssignSquads();
+  if (grouped) console.log(`✓ Grouped ${grouped} registration(s) into participating teams`);
   const { createApp } = require('./src/app');
   const { attachSocket } = require('./src/socket');
   const app = createApp();

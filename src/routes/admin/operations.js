@@ -11,7 +11,7 @@ const commerce = require('../../services/commerce');
 const payments = require('../../services/payments');
 const regs = require('../../services/registrations');
 const { ORDER_PAYMENT_STATUSES } = require('../../models/Commerce');
-const { Activity } = require('../../models');
+const { Activity, Squad } = require('../../models');
 const { activityServantCode } = require('../../services/codes');
 const seats = require('../../services/churchSeats');
 const { realtime } = require('../../services/core');
@@ -135,7 +135,8 @@ async function registrationFilter(query) {
   if (q) {
     const rx = new RegExp(escapeRegex(q), 'i');
     const children = await Child.find({ fullName: rx }).select('_id').limit(1000).lean();
-    filter.$or = [{ child: { $in: children.map((c) => c._id) } }, { servant: { $in: await servantIdsMatching(q) } }];
+    const squadsHit = await Squad.find({ code: new RegExp(`^${escapeRegex(q)}`, 'i') }).select('_id').limit(500).lean();
+    filter.$or = [{ child: { $in: children.map((c) => c._id) } }, { servant: { $in: await servantIdsMatching(q) } }, { squad: { $in: squadsHit.map((s) => s._id) } }];
   }
   return filter;
 }
@@ -145,7 +146,7 @@ router.get('/registrations', requirePerm('registrations.view', 'registrations.ma
   const filter = await registrationFilter(req.query);
   const [items, total, byGender] = await Promise.all([
     ChildRegistration.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)
-      .populate('child', 'fullName gender phone').populate('activity', 'name code').populate('team', 'name')
+      .populate('child', 'fullName gender phone').populate('activity', 'name code').populate('team', 'name').populate('squad', 'code')
       .populate('servant', 'fullName phone servantCode').populate('church', 'name').populate('district', 'name').populate('order', 'orderNumber').lean(),
     ChildRegistration.countDocuments(filter),
     ChildRegistration.aggregate([{ $match: filter }, { $group: { _id: '$gender', n: { $sum: 1 } } }])
@@ -206,6 +207,8 @@ router.get('/servants', requirePerm('servants.view', 'servants.manage'), asyncHa
   }
   const g = v.oneOf(req.query.gender, ['male', 'female'], null);
   if (g) filter.gender = g;
+  const gr = seats.readGrade(req.query.grade);
+  if (gr) filter.grade = gr;
   const q = v.str(req.query.q, { max: 60 });
   if (q) {
     const rx = new RegExp(escapeRegex(q), 'i');
@@ -224,7 +227,7 @@ router.get('/servants', requirePerm('servants.view', 'servants.manage'), asyncHa
   const cm = new Map(childStats.map((c) => [String(c._id), c.n]));
   res.json({
     items: items.map((u) => ({
-      _id: u._id, servantCode: u.servantCode || '', fullName: u.fullName, phone: u.phone, gender: u.gender, status: u.status, statusReason: u.statusReason,
+      _id: u._id, servantCode: u.servantCode || '', fullName: u.fullName, phone: u.phone, gender: u.gender, grade: u.grade || null, status: u.status, statusReason: u.statusReason,
       church: u.church, district: u.district, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt,
       orders: (om.get(String(u._id)) || {}).orders || 0, paid: (om.get(String(u._id)) || {}).paid || 0, registrations: cm.get(String(u._id)) || 0
     })),
@@ -255,22 +258,42 @@ router.post('/servants/:id/status', requirePerm('servants.manage'), asyncHandler
   const wasActive = current.status === 'active';
   const willBeActive = status === 'active';
   // reactivating needs a free place in the church; suspending/deactivating frees one
-  if (!wasActive && willBeActive) await seats.takeSeat(current.church, current.gender);
+  if (!wasActive && willBeActive) await seats.takeSeat(current.church, current.gender, current.grade);
   const u = await User.findOneAndUpdate(
     { _id: current._id, status: current.status },
     { $set: { status, statusReason: willBeActive ? '' : reason }, $inc: { sessionVersion: willBeActive ? 0 : 1 } },
     { new: true }
   );
   if (!u) {
-    if (!wasActive && willBeActive) await seats.releaseSeat(current.church, current.gender);
+    if (!wasActive && willBeActive) await seats.releaseSeat(current.church, current.gender, current.grade);
     throw httpError(409, 'تم تعديل حالة الحساب للتو، أعد المحاولة');
   }
   if (wasActive && !willBeActive) {
-    await seats.releaseSeat(current.church, current.gender);
+    await seats.releaseSeat(current.church, current.gender, current.grade);
     realtime.kickUser(current._id);
   }
   await audit(req, `servant.${status}`, 'User', u._id, `${status === 'active' ? 'تفعيل' : 'إيقاف'} حساب ${u.fullName}`, { reason });
   res.json({ ok: true, status: u.status });
+}));
+
+/** Moves an active servant to another school year in the same church (place checked atomically). */
+router.post('/servants/:id/grade', requirePerm('servants.manage'), asyncHandler(async (req, res) => {
+  const u = await User.findOne({ _id: v.objectId(req.params.id), role: 'servant' });
+  if (!u) throw httpError(404, 'الخادم غير موجود');
+  const grade = seats.readGrade(req.body.grade);
+  if (!grade) throw httpError(400, 'اختر الصف الدراسي');
+  if (grade === u.grade) return res.json({ ok: true, grade });
+  if (u.status === 'active') await seats.takeSeat(u.church, u.gender, grade);
+  const before = u.grade || null;
+  const r = await User.updateOne({ _id: u._id, grade: u.grade === undefined ? { $exists: false } : u.grade }, { $set: { grade } });
+  if (!r.modifiedCount) {
+    if (u.status === 'active') await seats.releaseSeat(u.church, u.gender, grade);
+    throw httpError(409, 'تم تعديل الخادم للتو، أعد المحاولة');
+  }
+  if (u.status === 'active' && before) await seats.releaseSeat(u.church, u.gender, before);
+  else if (u.status === 'active') await Church.updateOne({ _id: u.church, [`servantCounts.${u.gender}`]: { $gte: 1 } }, { $inc: { [`servantCounts.${u.gender}`]: -1 } });
+  await audit(req, 'servant.grade_change', 'User', u._id, `تغيير صف الخادم ${u.fullName}: ${seats.GRADES[before] || '—'} ← ${seats.GRADES[grade]}`);
+  res.json({ ok: true, grade });
 }));
 
 /**
@@ -291,6 +314,34 @@ router.post('/servants/:id/reset-password', requirePerm('servants.manage'), asyn
   realtime.kickUser(u._id);
   await audit(req, 'servant.password_reset', 'User', u._id, `إصدار كلمة مرور مؤقتة للخادم ${u.fullName}`);
   res.json({ ok: true, temporaryPassword: temp });
+}));
+
+/* ─────────────── Participating teams ─────────────── */
+router.get('/squads', requirePerm('registrations.view', 'registrations.manage'), asyncHandler(async (req, res) => {
+  const { page, limit, skip } = paginate(req.query);
+  const filter = {};
+  for (const k of ['activity', 'team', 'church', 'district', 'servant']) {
+    const id = v.optionalObjectId(req.query[k]);
+    if (id) filter[k] = id;
+  }
+  if (req.query.empty === '0') filter.memberCount = { $gt: 0 };
+  const q = v.str(req.query.q, { max: 60 });
+  if (q) filter.$or = [{ code: new RegExp(`^${escapeRegex(q)}`, 'i') }, { servant: { $in: await servantIdsMatching(q) } }];
+  const [items, total] = await Promise.all([
+    Squad.find(filter).sort({ code: 1 }).skip(skip).limit(limit)
+      .populate('activity', 'name code squadSize').populate('team', 'name genderRule')
+      .populate('servant', 'fullName phone servantCode').populate('church', 'name').populate('district', 'name').lean(),
+    Squad.countDocuments(filter)
+  ]);
+  const members = await ChildRegistration.find({ squad: { $in: items.map((s) => s._id) }, status: 'registered' })
+    .populate('child', 'fullName gender phone').select('squad child').lean();
+  const bySquad = new Map();
+  members.forEach((m) => {
+    const k = String(m.squad);
+    if (!bySquad.has(k)) bySquad.set(k, []);
+    bySquad.get(k).push(m.child);
+  });
+  res.json({ items: items.map((s) => ({ ...s, members: bySquad.get(String(s._id)) || [] })), total, page, limit });
 }));
 
 router.get('/lookups', requirePerm('registrations.view', 'registrations.manage', 'servants.view', 'reports.view', 'orders.view'), asyncHandler(async (req, res) => {

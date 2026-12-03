@@ -20,7 +20,7 @@ async function login(phone, password = 'Staff12345', extra = {}) {
 async function servant() {
   const c = new Client(ctx.base);
   const phone = nextPhone();
-  const r = await c.post('/api/auth/register', { fullName: 'مينا جرجس فهمي', phone, gender: 'male', district: String(ids.district), church: String(ids.church), password: 'Servant123', confirmPassword: 'Servant123' });
+  const r = await c.post('/api/auth/register', { fullName: 'مينا جرجس فهمي', phone, gender: 'male', district: String(ids.district), church: String(ids.church), grade: 1, password: 'Servant123', confirmPassword: 'Servant123' });
   assert.equal(r.status, 201);
   return { c, phone, id: (await c.get('/api/auth/me')).data.user._id };
 }
@@ -31,7 +31,7 @@ before(async () => {
   const d = await M.District.create({ name: 'شرق', code: 'E' });
   const ch = await M.Church.create({ name: 'كنيسة', district: d._id, code: '01' });
   ids.district = d._id; ids.church = ch._id;
-  await M.SystemSettings.updateOne({ key: 'main' }, { $set: { 'servantLimits.male': 1000, 'servantLimits.female': 1000 } }, { upsert: true });
+  await M.SystemSettings.updateOne({ key: 'main' }, { $set: { servantsPerGrade: 1000 } }, { upsert: true });
   require('../src/services/core').invalidateSettings();
   await staff(M, 'super_admin', '01090000001');
   ctx.admin = (await login('01090000001')).c;
@@ -213,7 +213,7 @@ describe('A03 Injection, A05 Misconfiguration, input handling', () => {
   });
 
   test('HTML/script in names is rejected; oversized bodies refused', async () => {
-    const r = await new Client(ctx.base).post('/api/auth/register', { fullName: '<img src=x onerror=alert(1)>', phone: nextPhone(), gender: 'male', district: String(ids.district), church: String(ids.church), password: 'Servant123', confirmPassword: 'Servant123' });
+    const r = await new Client(ctx.base).post('/api/auth/register', { fullName: '<img src=x onerror=alert(1)>', phone: nextPhone(), gender: 'male', district: String(ids.district), church: String(ids.church), grade: 1, password: 'Servant123', confirmPassword: 'Servant123' });
     assert.equal(r.status, 400);
     const big = await new Client(ctx.base).post('/api/auth/login', { identifier: 'x', password: 'y'.repeat(300 * 1024) });
     assert.equal(big.status, 413);

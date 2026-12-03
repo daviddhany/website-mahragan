@@ -4,7 +4,8 @@
  * Every query is scoped to req.user._id (IDOR protection).
  */
 const express = require('express');
-const { Cart, Team, Activity, Order, Payment, Child, ChildRegistration } = require('../models');
+const { Cart, Team, Activity, Order, Payment, Child, ChildRegistration, Squad } = require('../models');
+const squadsSvc = require('../services/squads');
 const { asyncHandler, httpError } = require('../utils/http');
 const v = require('../utils/validate');
 const { requireServant } = require('../middleware/auth');
@@ -159,6 +160,15 @@ router.get('/registration/eligible', asyncHandler(async (req, res) => {
   const am = new Map(activities.map((a) => [String(a._id), a]));
   const { describe } = require('../services/capacity');
   const codes = await activityCodes(orders.flatMap((o) => o.items.map((i) => i.activity)));
+  // this servant's participating teams, with member names
+  const mySquads = await Squad.find({ servant: req.user._id }).sort({ number: 1 }).lean();
+  const members = await ChildRegistration.find({ squad: { $in: mySquads.map((s) => s._id) }, status: 'registered' }).populate('child', 'fullName').select('squad child').lean();
+  const membersBySquad = new Map();
+  members.forEach((m) => {
+    const k = String(m.squad);
+    if (!membersBySquad.has(k)) membersBySquad.set(k, []);
+    membersBySquad.get(k).push(m.child ? m.child.fullName : '');
+  });
   const out = [];
   for (const o of orders) {
     for (const item of o.items) {
@@ -176,6 +186,12 @@ router.get('/registration/eligible', asyncHandler(async (req, res) => {
         childFields: activity ? activity.childFields : [],
         registrationDeadline: activity ? activity.registrationDeadline : null,
         teamFull: !!(cap && cap.capacityMode === 'limited' && team.registeredCount >= team.capacity),
+        participation: activity ? activity.participation || 'individual' : 'individual',
+        squadSize: activity ? activity.squadSize || { min: 1, max: 10 } : null,
+        squads: activity && activity.participation === 'team'
+          ? mySquads.filter((s) => String(s.activity) === String(item.activity) && String(s.team) === String(item.team))
+            .map((s) => ({ _id: s._id, code: s.code, number: s.number, memberCount: s.memberCount, members: membersBySquad.get(String(s._id)) || [] }))
+          : [],
         eligible: !block, blockedReason: block
       });
     }
@@ -195,8 +211,10 @@ router.get('/registrations', asyncHandler(async (req, res) => {
     .populate('activity', 'name code registrationDeadline childFields')
     .populate('team', 'name')
     .populate('order', 'orderNumber')
+    .populate('squad', 'code')
     .lean();
   res.json(list.map((r) => ({
+    squadCode: r.squad ? r.squad.code : '', squadId: r.squad ? r.squad._id : null,
     _id: r._id, status: r.status, createdAt: r.createdAt, child: r.child, team: r.team, order: r.order,
     activity: r.activity && { _id: r.activity._id, name: r.activity.name, childFields: r.activity.childFields },
     participantCode: r.activity ? activityServantCode(req.user.servantCode, r.activity.code) : '',
@@ -217,6 +235,31 @@ router.delete('/registrations/:id', asyncHandler(async (req, res) => {
   if (!reg) throw httpError(404, 'التسجيل غير موجود');
   if (isPast(reg.activity.registrationDeadline)) throw httpError(409, 'انتهى موعد التعديل لهذا النشاط');
   await regs.cancelRegistration(req, { ...reg.toObject(), activity: reg.activity._id });
+  res.json({ ok: true });
+}));
+
+/* ─────────────── Participating teams (team-based activities) ─────────────── */
+/** Creates a new team of this servant for the activity/division of a paid order item. */
+router.post('/squads', asyncHandler(async (req, res) => {
+  const settings = await getSettings(true);
+  const order = await Order.findOne({ _id: v.objectId(req.body.orderId, 'الطلب'), servant: req.user._id });
+  if (!order) throw httpError(404, 'الطلب غير موجود');
+  const item = order.items.id(v.objectId(req.body.itemId, 'العنصر'));
+  if (!item) throw httpError(404, 'العنصر غير موجود');
+  const [team, activity] = await Promise.all([Team.findById(item.team).lean(), Activity.findById(item.activity).populate('category').lean()]);
+  const block = regs.registrationBlock({ order, item, team, activity }, settings);
+  if (block) throw httpError(409, block, 'NOT_ELIGIBLE');
+  if (activity.participation !== 'team') throw httpError(400, 'هذا النشاط فردي ولا يحتاج إلى فرق');
+  // a new team only makes sense if every existing team of this division already has members
+  const empty = await Squad.findOne({ servant: req.user._id, activity: activity._id, team: team._id, memberCount: 0 }).lean();
+  if (empty) return res.status(200).json({ _id: empty._id, code: empty.code, number: empty.number, memberCount: 0, reused: true });
+  const squad = await squadsSvc.createSquad({ servant: req.user, activity, team: team._id });
+  res.status(201).json({ _id: squad._id, code: squad.code, number: squad.number, memberCount: 0 });
+}));
+
+router.delete('/squads/:id', asyncHandler(async (req, res) => {
+  const r = await Squad.deleteOne({ _id: v.objectId(req.params.id), servant: req.user._id, memberCount: 0 });
+  if (!r.deletedCount) throw httpError(409, 'لا يمكن حذف فريق به أعضاء');
   res.json({ ok: true });
 }));
 

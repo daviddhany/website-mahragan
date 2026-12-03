@@ -103,6 +103,12 @@ async function readActivity(b) {
     purchaseDeadline, registrationDeadline,
     birthCertificate: v.oneOf(b.birthCertificate, ['inherit', 'required', 'not_required'], 'inherit'),
     childFields: readChildFields(b.childFields),
+    participation: v.oneOf(b.participation, ['individual', 'team'], 'individual'),
+    squadSize: (() => {
+      const max = v.int(b.squadMax, { min: 1, max: 100 }) || 10;
+      const min = Math.min(max, v.int(b.squadMin, { min: 1, max: 100 }) || 1);
+      return { min, max };
+    })(),
     sortOrder: v.int(b.sortOrder, { min: 0, max: 9999 }) || 0,
     isActive: b.isActive === undefined ? true : v.bool(b.isActive)
   };
@@ -149,6 +155,7 @@ router.put('/activities/:id', requirePerm('activities.manage'), ...coverUpload, 
   }
   await attachFiles(req, activity);
   await activity.save().catch(dupActivityCode);
+  if (activity.participation === 'team') await require('../../services/squads').autoAssignSquads(activity._id);
   await audit(req, 'activity.update', 'Activity', activity._id, `تعديل نشاط ${activity.name}`, { before });
   res.json(activity);
 }));

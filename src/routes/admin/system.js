@@ -12,7 +12,7 @@ const storage = require('../../services/storage');
 const { PERMISSIONS } = require('../../config/permissions');
 const { passwordProblem } = require('../auth');
 const { readCode, nextChurchCode, nextDistrictCode } = require('../../services/codes');
-const { seatStatus, defaultLimits } = require('../../services/churchSeats');
+const { seatStatus, defaultPerGrade } = require('../../services/churchSeats');
 
 /** Optional per-church override: blank → null (use the default). */
 function readOverride(val) {
@@ -69,7 +69,7 @@ router.post('/churches', requirePerm('geo.manage'), asyncHandler(async (req, res
   const district = await District.findById(v.objectId(req.body.district, 'المنطقة')).lean();
   if (!district) throw httpError(400, 'المنطقة غير موجودة');
   const code = readCode(req.body.code) || await nextChurchCode(district._id);
-  const c = await Church.create({ name, district: district._id, code, maxMale: readOverride(req.body.maxMale), maxFemale: readOverride(req.body.maxFemale) }).catch(dupCode);
+  const c = await Church.create({ name, district: district._id, code, perGrade: readOverride(req.body.perGrade) }).catch(dupCode);
   await audit(req, 'church.create', 'Church', c._id, `إضافة كنيسة ${name}`);
   res.status(201).json(c);
 }));
@@ -78,7 +78,7 @@ router.put('/churches/:id', requirePerm('geo.manage'), asyncHandler(async (req, 
   if (name.length < 2) throw httpError(400, 'اسم الكنيسة مطلوب');
   const district = await District.findById(v.objectId(req.body.district, 'المنطقة')).lean();
   if (!district) throw httpError(400, 'المنطقة غير موجودة');
-  const set = { name, district: district._id, isActive: v.bool(req.body.isActive), maxMale: readOverride(req.body.maxMale), maxFemale: readOverride(req.body.maxFemale) };
+  const set = { name, district: district._id, isActive: v.bool(req.body.isActive), perGrade: readOverride(req.body.perGrade) };
   const code = readCode(req.body.code);
   if (code) set.code = code;
   const c = await Church.findByIdAndUpdate(v.objectId(req.params.id), set, { new: true, runValidators: true }).catch(dupCode);
@@ -140,8 +140,7 @@ router.put('/settings', requirePerm('settings.manage'), limits.upload, upload.si
     childPhoneRequired: boolOr(b.childPhoneRequired, before.childPhoneRequired),
     requireStaffMfa: boolOr(b.requireStaffMfa, before.requireStaffMfa),
     maxQuantityPerItem: v.int(b.maxQuantityPerItem, { min: 1, max: 500 }) || before.maxQuantityPerItem,
-    'servantLimits.male': intOr(b.servantLimitMale, defaultLimits(before).male),
-    'servantLimits.female': intOr(b.servantLimitFemale, defaultLimits(before).female),
+    servantsPerGrade: intOr(b.servantsPerGrade, defaultPerGrade(before)),
     'instapay.accountName': strOr(b.instapayAccountName, before.instapay.accountName, 120),
     'instapay.address': strOr(b.instapayAddress, before.instapay.address, 120),
     'instapay.phone': strOr(b.instapayPhone, before.instapay.phone, 20),

@@ -114,7 +114,7 @@ const DISTRICTS = [['شرق الإسكندرية', 'E'], ['غرب الإسكند
   await core.getSettings(true);
   await M.SystemSettings.updateOne({ key: 'main' }, { $set: {
     'instapay.accountName': 'خدمة مهرجان الكرازة الإعدادي', 'instapay.address': 'mahragan.alex@instapay', 'instapay.phone': '01200000000',
-    'instapay.instructions': 'حوّل إجمالي الطلب مرة واحدة واكتب رقم الطلب في الملاحظة.', 'servantLimits.male': 3, 'servantLimits.female': 3
+    'instapay.instructions': 'حوّل إجمالي الطلب مرة واحدة واكتب رقم الطلب في الملاحظة.', servantsPerGrade: 1
   } });
   core.invalidateSettings();
   const churchIds = [];
@@ -192,21 +192,25 @@ const DISTRICTS = [['شرق الإسكندرية', 'E'], ['غرب الإسكند
   const plan = [];
   for (let i = 0; i < SERVANTS; i++) {
     const gender = i % 2 ? 'female' : 'male';
-    plan.push({ gender, church: churchIds[Math.floor(i / 2) % churchIds.length] });
+    const church = churchIds[Math.floor(i / 2) % churchIds.length];
+    // one servant per school year per gender in each church → years 1, 2, 3 in order
+    const grade = plan.filter((x) => x.church === church && x.gender === gender).length + 1;
+    plan.push({ gender, grade, church });
   }
   // deliberate over-limit attempts: 4th male / 4th female in the first church once it is full
-  const overflow = [{ gender: 'male', church: churchIds[0], expectFull: true }, { gender: 'female', church: churchIds[0], expectFull: true }];
+  // deliberate attempts on a year already taken (same church, same gender, same year)
+  const overflow = [{ gender: 'male', grade: 1, church: churchIds[0] }, { gender: 'female', grade: 2, church: churchIds[0] }];
   const servants = [];
   await pool(plan, 6, async (p) => {
     const c = new Client(base);
     const fullName = `${name3(p.gender)}${chance(0.5) ? ` ${pick(FATHER)}` : ''}`;
-    const r = await c.post('/api/auth/register', { fullName, phone: nextPhone(), gender: p.gender, district: String(p.church.district), church: String(p.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
+    const r = await c.post('/api/auth/register', { fullName, phone: nextPhone(), gender: p.gender, grade: p.grade, district: String(p.church.district), church: String(p.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
     if (r.status === 409 && r.data.code === 'CHURCH_FULL') { stats.signupRejectedChurchFull++; return; }
     must(r, 'servant sign-up');
     servants.push({ c, gender: p.gender, code: r.data.servantCode, church: p.church, children: [], orders: [] });
   });
   for (const o of overflow) {
-    const r = await new Client(base).post('/api/auth/register', { fullName: name3(o.gender), phone: nextPhone(), gender: o.gender, district: String(o.church.district), church: String(o.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
+    const r = await new Client(base).post('/api/auth/register', { fullName: name3(o.gender), phone: nextPhone(), gender: o.gender, grade: o.grade, district: String(o.church.district), church: String(o.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
     if (r.status === 409 && r.data.code === 'CHURCH_FULL') stats.signupRejectedChurchFull++;
     else throw new Error(`over-limit sign-up was NOT rejected (${r.status})`);
   }
@@ -391,10 +395,15 @@ const DISTRICTS = [['شرق الإسكندرية', 'E'], ['غرب الإسكند
   const sportsTeamIds = new Set(teams.filter((t) => t.sports).map((t) => String(t._id)));
   check('Every sports registration has a birth certificate', dbRegs.filter((r) => sportsTeamIds.has(String(r.team))).every((r) => r.birthCertificate && r.birthCertificate.key));
   check('Gender rules respected', dbRegs.every((r) => { const t = dbTeams.find((x) => String(x._id) === String(r.team)); return t.genderRule === 'any' || t.genderRule === r.gender; }));
-  const lim = settingsDoc.servantLimits;
+  const perYear = settingsDoc.servantsPerGrade ?? 1;
   const perChurch = new Map();
-  dbUsers.filter((u) => u.status === 'active').forEach((u) => { const k = `${u.church}-${u.gender}`; perChurch.set(k, (perChurch.get(k) || 0) + 1); });
-  check(`No church exceeds ${lim.male} male / ${lim.female} female servants`, [...perChurch.entries()].every(([k, n]) => n <= (k.endsWith('male') && !k.endsWith('female') ? lim.male : lim.female)));
+  const perChurchYear = new Map();
+  dbUsers.filter((u) => u.status === 'active').forEach((u) => {
+    const k = `${u.church}-${u.gender}`; perChurch.set(k, (perChurch.get(k) || 0) + 1);
+    const ky = `${k}-${u.grade}`; perChurchYear.set(ky, (perChurchYear.get(ky) || 0) + 1);
+  });
+  check(`Every servant has a school year; at most ${perYear} servant per year per gender per church`, dbUsers.every((u) => [1, 2, 3].includes(u.grade)) && [...perChurchYear.values()].every((n) => n <= perYear));
+  check('No church exceeds 3 male + 3 female servants', [...perChurch.values()].every((n) => n <= perYear * 3));
   check('Church counters match active servants', dbChurches.every((c) => (c.servantCounts.male === (perChurch.get(`${c._id}-male`) || 0)) && (c.servantCounts.female === (perChurch.get(`${c._id}-female`) || 0))));
   const codes = dbUsers.map((u) => u.servantCode);
   check('Every servant has a unique code in format <district><church>-NNN', new Set(codes).size === codes.length && codes.every((c) => /^[A-Z]\d{2}-\d{3}$/.test(c)));
@@ -438,7 +447,7 @@ Total run time: **${total}s**. Integrity checks: **${allOk ? 'ALL PASSED ✅' : 
 |---|---|
 | Churches / districts | ${churchIds.length} / ${DISTRICTS.length} |
 | Servants signed up | **${dbUsers.length}** (${dbUsers.filter((u) => u.gender === 'male').length} male, ${dbUsers.filter((u) => u.gender === 'female').length} female) |
-| Sign-ups rejected (church full: 3 male / 3 female) | ${stats.signupRejectedChurchFull} |
+| Sign-ups rejected (school year already taken in that church) | ${stats.signupRejectedChurchFull} |
 | Orders | ${dbOrders.length} (${Object.entries(outcomeCounts).map(([k, v]) => `${k}: ${v}`).join(', ')}) |
 | Payments reviewed by 2 secretaries | ${dbPayments.filter((p) => p.reviewedBy).length} |
 | Confirmed revenue | ${revenue.toLocaleString('en-US')} EGP |

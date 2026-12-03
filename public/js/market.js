@@ -81,7 +81,8 @@ export async function renderActivity(root, id, { mode, onAdd, backHref }) {
       <div class="stack">
         ${cover(a)}
         <div class="row">${a.category ? html`<span class="badge accent plain">${a.category.name}</span>` : ''}
-          ${a.requiresBirthCertificate ? html`<span class="badge info plain">${icon('file')} يتطلب شهادة ميلاد للمخدوم</span>` : ''}</div>
+          ${a.requiresBirthCertificate ? html`<span class="badge info plain">${icon('file')} يتطلب شهادة ميلاد للمخدوم</span>` : ''}
+          ${a.participation === 'team' ? html`<span class="badge success plain">${icon('users')} مسابقة فرق (${a.squadSize.min}–${a.squadSize.max} أعضاء)</span>` : ''}</div>
         <h1 style="margin:0">${a.name}</h1>
         ${a.summary ? html`<p class="muted" style="font-size:1.05rem;margin:0">${a.summary}</p>` : ''}
         <div class="card card-pad stack" style="--gap:10px">

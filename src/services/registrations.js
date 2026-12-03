@@ -1,5 +1,6 @@
 'use strict';
-const { Order, Team, Activity, Child, ChildRegistration } = require('../models');
+const { Order, Team, Activity, Child, ChildRegistration, Squad } = require('../models');
+const squads = require('./squads');
 const { getSettings, phaseAllows, audit } = require('./core');
 const { isPast, requiresBirthCertificate, GENDER_LABEL } = require('./catalog');
 const capacity = require('./capacity');
@@ -107,6 +108,16 @@ async function register(req, body, file) {
   if (needsCert && !file) throw httpError(400, 'شهادة الميلاد مطلوبة لأنشطة الرياضة', 'BIRTH_CERT_REQUIRED');
   const extra = readExtra(activity, body);
 
+  // team-based activity → the child must join one of this servant's teams for this division
+  let squad = null;
+  const maxSquad = (activity.squadSize && activity.squadSize.max) || 10;
+  if (activity.participation === 'team') {
+    if (!body.squadId) throw httpError(400, 'اختر الفريق الذي سينضم إليه المخدوم', 'SQUAD_REQUIRED');
+    squad = await Squad.findOne({ _id: v.objectId(body.squadId, 'الفريق'), servant: servant._id, activity: activity._id, team: team._id }).lean();
+    if (!squad) throw httpError(404, 'الفريق غير موجود');
+    if (squad.memberCount >= maxSquad) throw httpError(409, `الفريق ${squad.code} مكتمل (${maxSquad} أعضاء)`, 'SQUAD_FULL');
+  }
+
   // ── 1) consume one purchased unit atomically (prefer a held seat)
   let usedHeld = true;
   let r = await Order.updateOne(
@@ -135,17 +146,24 @@ async function register(req, body, file) {
   }
   const undoSeat = () => capacity.releaseRegisteredSeat(team._id, usedHeld);
 
+  // ── 2b) take a place in the chosen participating team (atomic max size)
+  if (squad) {
+    try { await squads.joinSquad(squad._id, maxSquad); } catch (e) { await undoSeat(); await undoOrder(); throw e; }
+  }
+
   // ── 3) store certificate + create registration
   let cert = null;
   try {
     if (file) cert = await storage.save(file, { visibility: 'private', folder: 'birth-certificates' });
     const reg = await ChildRegistration.create({
       child: child._id, servant: servant._id, order: order._id, orderItem: itemId, activity: activity._id, team: team._id,
-      gender: child.gender, church: child.church, district: child.district, birthCertificate: cert, extra
+      gender: child.gender, church: child.church, district: child.district, birthCertificate: cert, extra,
+      squad: squad ? squad._id : null
     });
     await audit(req, 'registration.create', 'ChildRegistration', reg._id, `تسجيل ${child.fullName} في ${activity.name} – ${team.name}`);
     return reg;
   } catch (e) {
+    if (squad) await squads.leaveSquad(squad._id);
     await undoSeat();
     await undoOrder();
     if (cert) await storage.remove(cert.key);
@@ -169,6 +187,7 @@ async function cancelRegistration(req, reg) {
     { $inc: { 'items.$.remaining': 1, 'items.$.registeredCount': -1, ...(backToHeld ? { 'items.$.heldSeats': 1 } : {}) } }
   );
   await capacity.releaseRegisteredSeat(reg.team, backToHeld);
+  if (reg.squad) await squads.leaveSquad(reg.squad);
   await audit(req, 'registration.cancel', 'ChildRegistration', reg._id, 'إلغاء تسجيل مخدوم', { child: String(reg.child) });
   return updated;
 }
@@ -196,6 +215,16 @@ async function editRegistration(req, reg, body, file, { byStaff }) {
     child.phone = phone;
   }
   await child.save();
+  // move to another of the same servant's teams (same activity + division)
+  if (body.squadId && String(body.squadId) !== String(reg.squad || '')) {
+    if (activity.participation !== 'team') throw httpError(400, 'هذا النشاط فردي');
+    const target = await Squad.findOne({ _id: v.objectId(body.squadId, 'الفريق'), servant: reg.servant, activity: reg.activity, team: reg.team }).lean();
+    if (!target) throw httpError(404, 'الفريق غير موجود');
+    await squads.joinSquad(target._id, (activity.squadSize && activity.squadSize.max) || 10);
+    if (reg.squad) await squads.leaveSquad(reg.squad);
+    changes.squad = [String(reg.squad || ''), String(target._id)];
+    reg.squad = target._id;
+  }
   if (Object.keys(body).some((k) => k.startsWith('extra_'))) {
     reg.extra = readExtra(activity, body);
     changes.extra = true;

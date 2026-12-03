@@ -16,6 +16,8 @@ const userSchema = new Schema(
     gender: { type: String, enum: ['male', 'female'], default: undefined },
     district: { type: Schema.Types.ObjectId, ref: 'District', default: null, index: true },
     church: { type: Schema.Types.ObjectId, ref: 'Church', default: null, index: true },
+    // servants: the school year they serve (1 أولى، 2 ثانية، 3 ثالثة إعدادي)
+    grade: { type: Number, enum: [1, 2, 3], default: undefined },
     // servants only: <districtCode><churchCode>-<serial in church>, e.g. "M02-007". Stable once issued.
     servantCode: { type: String, default: undefined },
     status: { type: String, enum: ['active', 'suspended', 'deactivated'], default: 'active', index: true },

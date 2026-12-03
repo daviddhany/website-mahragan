@@ -19,13 +19,17 @@ const churchSchema = new Schema(
     district: { type: Schema.Types.ObjectId, ref: 'District', required: true, index: true },
     // short code unique within the district, e.g. "02"
     code: { type: String, trim: true, uppercase: true, match: /^[A-Z0-9]{1,3}$/, default: undefined },
-    // per-church override of the servant limit (null → SystemSettings.servantLimits)
-    maxMale: { type: Number, min: 0, max: 1000, default: null },
-    maxFemale: { type: Number, min: 0, max: 1000, default: null },
-    // active servants per gender; changed only through atomic conditional updates (services/churchSeats.js)
+    // per-church override of servants per school year per gender (null → SystemSettings.servantsPerGrade)
+    perGrade: { type: Number, min: 0, max: 100, default: null },
+    // active servants per gender (totals) and per gender + school year; changed only through
+    // atomic conditional updates (services/churchSeats.js)
     servantCounts: {
       male: { type: Number, default: 0, min: 0 },
       female: { type: Number, default: 0, min: 0 }
+    },
+    gradeCounts: {
+      male: { 1: { type: Number, default: 0 }, 2: { type: Number, default: 0 }, 3: { type: Number, default: 0 } },
+      female: { 1: { type: Number, default: 0 }, 2: { type: Number, default: 0 }, 3: { type: Number, default: 0 } }
     },
     isActive: { type: Boolean, default: true }
   },

@@ -45,14 +45,17 @@
 `* On every startup, any missing district, church, activity or servant code is filled in, so existing data gets codes too.
 `* Where codes appear: the servant dashboard (with a copy button), profile, order items, registration slots and my children. On the admin side: servants (searchable by code), orders, payments, registrations, the secretary desk, the support inbox, and the servants/orders/payments/registrations exports.
 `
-`## 2c. Servant limit per church
-`
-`* By default each church can have **3 active male servants (خدام) and 3 active female servants (خادمات)**. Change these numbers in **Admin → إعدادات النظام**. On **Admin → المناطق والكنائس** you can give a specific church a different limit; leave its fields blank to use the default.
-`* The limit is checked on the server whenever a servant signs up, moves church, or is reactivated. The check is atomic: in a test, 6 sign-ups at the same moment for 1 free place gave exactly 1 account.
-`* Suspending or deactivating a servant frees their place. Lowering a limit never removes anyone; it only blocks new sign-ups until the church is under the limit again.
-`* On the sign-up page, churches that are full for the chosen gender show as "مكتملة" and can't be selected. The churches page shows usage per church, for example `خدام 3/3 · خادمات 2/3`.
-`
-`## 2d. Excel exports
+`## 2c. Servants per church: one per school year per gender
+
+* At sign-up every servant chooses the school year they serve: **أولى، ثانية or ثالثة إعدادي**.
+* By default each church has **one male and one female servant per year**, so 3 male + 3 female = 6 servants per church. If a male servant already serves أولى in a church, no other male servant from that church can register for أولى, but a female servant can.
+* Change the number per year in **Admin → إعدادات النظام**, or for a single church in **المناطق والكنائس**. The admin can also move a servant to another year from the servant's details.
+* **Enforced on the server, race-safe:** atomic counters per church, gender and year. In a test, 6 simultaneous sign-ups for the same year gave exactly one account.
+* **Suspending or deactivating** a servant frees their year's place.
+* **On the sign-up page**, a church shows as unavailable when its place for the chosen gender and year is taken, and years already taken in the selected church are crossed out.
+* **Existing data:** servants registered before this rule were given the first free year for their gender in their church when the server started.
+
+## 2d. Excel exports
 `
 `* **Admin → التقارير والتصدير → ملف Excel الشامل** (`/api/admin/export/all`) downloads one workbook with these sheets: ملخص, الكنائس, الخدام, الطلبات, المدفوعات, تسجيلات المخدومين, المخدومين, سعة الفرق. Sheets are right-to-left, with a frozen header row and filters.
 `* Each dataset can also be downloaded on its own as Excel (the default) or CSV.

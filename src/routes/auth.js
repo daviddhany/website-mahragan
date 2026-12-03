@@ -53,7 +53,7 @@ function startSession(req, user) {
 function me(req) {
   const u = req.user;
   return {
-    _id: u._id, fullName: u.fullName, phone: u.phone, email: u.email || '', gender: u.gender, role: u.role, servantCode: u.servantCode || '',
+    _id: u._id, fullName: u.fullName, phone: u.phone, email: u.email || '', gender: u.gender, role: u.role, servantCode: u.servantCode || '', grade: u.grade || null,
     roleName: req.role ? req.role.name : '', isStaff: !!(req.role && req.role.isStaff),
     permissions: [...req.perms], district: u.district, church: u.church, createdAt: u.createdAt,
     mustChangePassword: !!u.mustChangePassword, mfaEnabled: !!u.mfaEnabled, mfaRequired: !!req.mfaRequired
@@ -66,7 +66,9 @@ router.post('/register', limits.register, asyncHandler(async (req, res) => {
   const fullName = v.normalizeName(b.fullName);
   const phone = v.phone(b.phone);
   const gender = v.oneOf(b.gender, ['male', 'female'], null);
+  const grade = seats.readGrade(b.grade);
   const errors = {};
+  if (!grade) errors.grade = 'اختر الصف الدراسي الذي تخدمه';
   if (!v.isArabicTripleName(fullName)) errors.fullName = 'اكتب الاسم ثلاثياً باللغة العربية';
   if (!phone) errors.phone = 'رقم موبايل غير صحيح (11 رقم يبدأ بـ 01)';
   if (!gender) errors.gender = 'اختر النوع';
@@ -85,15 +87,15 @@ router.post('/register', limits.register, asyncHandler(async (req, res) => {
   if (await User.exists({ phone })) throw httpError(409, 'رقم الموبايل مسجل من قبل، سجّل الدخول', 'PHONE_TAKEN', { phone: 'رقم الموبايل مسجل من قبل' });
 
   // per-church limit (male / female) – atomic; released again if account creation fails
-  await seats.takeSeat(church._id, gender);
+  await seats.takeSeat(church._id, gender, grade);
   let user;
   try {
     user = await User.create({
-      fullName, phone, gender, district: district._id, church: church._id, role: 'servant', status: 'active',
+      fullName, phone, gender, grade, district: district._id, church: church._id, role: 'servant', status: 'active',
       passwordHash: await bcrypt.hash(b.password, 12)
     });
   } catch (e) {
-    await seats.releaseSeat(church._id, gender);
+    await seats.releaseSeat(church._id, gender, grade);
     if (e.code === 11000) throw httpError(409, 'رقم الموبايل مسجل من قبل، سجّل الدخول', 'PHONE_TAKEN', { phone: 'رقم الموبايل مسجل من قبل' });
     throw e;
   }
@@ -175,14 +177,14 @@ router.patch('/me', requireAuth, asyncHandler(async (req, res) => {
     update.district = church.district;
   }
   const movingChurch = update.church && String(update.church) !== String(req.user.church);
-  if (movingChurch) await seats.takeSeat(update.church, req.user.gender);
+  if (movingChurch) await seats.takeSeat(update.church, req.user.gender, req.user.grade);
   try {
     await User.updateOne({ _id: req.user._id }, { $set: update });
   } catch (e) {
-    if (movingChurch) await seats.releaseSeat(update.church, req.user.gender);
+    if (movingChurch) await seats.releaseSeat(update.church, req.user.gender, req.user.grade);
     throw e;
   }
-  if (movingChurch) await seats.releaseSeat(req.user.church, req.user.gender);
+  if (movingChurch) await seats.releaseSeat(req.user.church, req.user.gender, req.user.grade);
   res.json({ ok: true });
 }));
 

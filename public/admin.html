@@ -9,16 +9,24 @@
   <link rel="stylesheet" href="/css/app.css">
   <script type="module" src="/js/admin.js"></script>
 </head>
-<body class="theme-admin">
-  <div class="admin-shell">
-    <aside class="sidebar" id="sidebar" aria-label="القائمة الجانبية"></aside>
-    <div style="min-width:0">
-      <div class="admin-top"><div class="inner">
+<body class="theme-admin dash">
+  <div class="dash-bg" aria-hidden="true"></div>
+  <div class="dash-shell">
+    <nav class="rail" id="sidebar" aria-label="القائمة الجانبية"></nav>
+    <div class="dash-body">
+      <header class="topbar" id="topbar">
         <button class="btn btn-ghost btn-icon menu-toggle" id="menu" aria-label="القائمة"></button>
-        <h2 id="top-title" style="margin:0;font-size:1.1rem"></h2>
+        <nav class="crumbs" id="crumbs" aria-label="مسار الصفحة"></nav>
         <span class="spacer"></span>
-        <div class="row" id="top-actions"></div>
-      </div></div>
+        <div class="cmd" id="cmd">
+          <span class="cmd-icon" id="cmd-icon"></span>
+          <input class="cmd-input" id="cmd-input" type="search" placeholder="ابحث عن صفحة، خادم، كود فريق…" aria-label="بحث سريع" autocomplete="off">
+          <span class="kbd">Ctrl K</span>
+          <div class="cmd-menu" id="cmd-menu" hidden></div>
+        </div>
+        <div class="topbar-actions" id="top-quick"></div>
+      </header>
+      <section class="page-head" id="page-head"></section>
       <main class="admin-main" id="view"></main>
     </div>
   </div>

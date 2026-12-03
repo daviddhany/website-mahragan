@@ -1,5 +1,6 @@
 // Secretary desk: fast one-payment-per-order verification.
 import { enforceAccountGate, accountModal } from './core.js';
+import { bindPill } from './motion.js';
 import { html, mount, $, $$, api, qs, icon, getMe, logout, toast, toastError, confirmDialog, withLoading, money, num, date, ago, payBadge, PAY, empty, loader, debounce, getSocket, phone } from './core.js';
 
 const state = { status: 'pending_verification', q: '', items: [], current: null, counts: {} };
@@ -22,10 +23,13 @@ async function loadQueue(selectFirst = false) {
   }
 }
 
+let lastDeskPill = null;
 function renderTabs() {
   const c = (k) => (state.counts[k] || {}).n || 0;
   mount('#tabs', html`${[['pending_verification', 'بانتظار المراجعة', c('pending_verification')], ['confirmed', 'مؤكدة'], ['rejected', 'مرفوضة'], ['awaiting_payment', 'لم يُرسل إثبات'], ['all', 'الكل']]
     .map(([k, l, n]) => html`<button class="${state.status === k ? 'is-active' : ''}" data-tab="${k}" role="tab">${l}${n ? html`<span class="n num">${n}</span>` : ''}</button>`)}`);
+  const res = bindPill($('#tabs'), { variant: 'fill', selector: 'button.is-active', from: lastDeskPill && lastDeskPill.__st });
+  lastDeskPill = res.pill;
 }
 
 async function open(id) {

@@ -25,10 +25,12 @@ router.get('/districts', asyncHandler(async (req, res) => {
 router.get('/districts/:id/churches', asyncHandler(async (req, res) => {
   const id = v.objectId(req.params.id, 'المنطقة');
   const settings = await getSettings();
-  const churches = await Church.find({ district: id, isActive: true }).sort({ name: 1 }).select('name maxMale maxFemale servantCounts').lean();
+  const churches = await Church.find({ district: id, isActive: true }).sort({ name: 1 }).select('name perGrade gradeCounts').lean();
+  // which school years are still free for each gender (no names or counts exposed)
   res.json(churches.map((c) => {
     const st = seatStatus(c, settings);
-    return { _id: c._id, name: c.name, full: { male: st.male.full, female: st.female.full } };
+    const freeYears = (g) => Object.entries(st[g].grades).filter(([, x]) => !x.full).map(([y]) => Number(y));
+    return { _id: c._id, name: c.name, full: { male: st.male.full, female: st.female.full }, free: { male: freeYears('male'), female: freeYears('female') } };
   }));
 }));
 

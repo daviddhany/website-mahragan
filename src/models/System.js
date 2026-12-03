@@ -45,11 +45,9 @@ const settingsSchema = new Schema(
     requireStaffMfa: { type: Boolean, default: false },
     childPhoneRequired: { type: Boolean, default: false },
     maxQuantityPerItem: { type: Number, default: 100, min: 1, max: 500 },
-    // default max ACTIVE servants per church, per gender (a church can override)
-    servantLimits: {
-      male: { type: Number, default: 3, min: 0, max: 1000 },
-      female: { type: Number, default: 3, min: 0, max: 1000 }
-    },
+    // ACTIVE servants per church per school year per gender (a church can override).
+    // 1 → each church: one male + one female servant for each of أولى / ثانية / ثالثة إعدادي.
+    servantsPerGrade: { type: Number, default: 1, min: 0, max: 100 },
     instapay: {
       accountName: { type: String, default: '' },
       address: { type: String, default: '' }, // InstaPay address e.g. name@instapay

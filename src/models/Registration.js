@@ -33,6 +33,7 @@ const registrationSchema = new Schema(
     church: { type: Schema.Types.ObjectId, ref: 'Church', default: null, index: true },
     district: { type: Schema.Types.ObjectId, ref: 'District', default: null, index: true },
     birthCertificate: { type: fileRefSchema, default: null },
+    squad: { type: Schema.Types.ObjectId, ref: 'Squad', default: null, index: true }, // team-based activities only
     extra: { type: Map, of: String, default: {} },
     status: { type: String, enum: ['registered', 'cancelled'], default: 'registered', index: true },
     cancelledAt: { type: Date, default: null },

@@ -51,6 +51,10 @@ const { Team, Order, ChildRegistration } = require('../src/models');
       if (fix) await Team.updateOne({ _id: t._id }, { $set: { registeredCount: reg, heldCount: held } });
     }
   }
+  if (fix) {
+    const s = await require('../src/services/squads').recountSquads();
+    if (s) { issues += s; console.log(`participating teams: fixed ${s} member counter(s)`); }
+  }
   console.log(issues ? `${issues} inconsistencies ${fix ? 'fixed' : 'found (run with --fix)'}` : '✓ all counters consistent');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

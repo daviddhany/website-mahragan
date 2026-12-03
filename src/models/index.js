@@ -6,5 +6,6 @@ module.exports = {
   ...require('./Catalog'),
   ...require('./Commerce'),
   ...require('./Registration'),
-  ...require('./System')
+  ...require('./System'),
+  Squad: require('./Squad')
 };

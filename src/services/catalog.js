@@ -61,6 +61,8 @@ function presentActivity(activity, teams, settings) {
     registrationClosed: isPast(activity.registrationDeadline),
     requiresBirthCertificate: requiresBirthCertificate(activity, category),
     childFields: activity.childFields || [],
+    participation: activity.participation || 'individual',
+    squadSize: activity.squadSize || { min: 1, max: 10 },
     minPrice: prices.length ? Math.min(...prices) : null,
     maxPrice: prices.length ? Math.max(...prices) : null,
     teams: presentedTeams,
