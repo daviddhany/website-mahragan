@@ -10,6 +10,17 @@ const { loadUser, accountGate, can } = require('./middleware/auth');
 const { issueCsrf, verifyCsrf, sanitizeInput, limits, errorHandler } = require('./middleware/security');
 const storage = require('./services/storage');
 
+// Page shells live in views/ (not public/): on Vercel the CDN serves public/ directly, and these
+// pages must always go through the guards below. Literal paths let the bundler include them.
+const VIEWS = {
+  'index.html': path.join(__dirname, '..', 'views', 'index.html'),
+  'app.html': path.join(__dirname, '..', 'views', 'app.html'),
+  'admin.html': path.join(__dirname, '..', 'views', 'admin.html'),
+  'desk.html': path.join(__dirname, '..', 'views', 'desk.html'),
+  'print.html': path.join(__dirname, '..', 'views', 'print.html'),
+  '404.html': path.join(__dirname, '..', 'views', '404.html')
+};
+
 function createApp() {
   const app = express();
   // Only believe X-Forwarded-For when a trusted proxy is configured (otherwise IPs – and rate limits – can be spoofed)
@@ -50,7 +61,7 @@ function createApp() {
     resave: false,
     saveUninitialized: false,
     rolling: true,
-    store: MongoStore.create({ client: mongoose.connection.getClient(), ttl: env.sessionMaxAgeMs / 1000, touchAfter: 600 }),
+    store: MongoStore.create({ client: mongoose.connection.getClient(), dbName: mongoose.connection.name, ttl: env.sessionMaxAgeMs / 1000, touchAfter: 600 }),
     cookie: { httpOnly: true, sameSite: 'lax', secure: env.isProduction, maxAge: env.sessionMaxAgeMs }
   });
   app.locals.sessionMiddleware = sessionMiddleware;
@@ -70,7 +81,7 @@ function createApp() {
     if (/\.(png|jpe?g|webp)$/i.test(req.path)) res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
     next();
   }, express.static(storage.publicRoot(), { maxAge: '7d', fallthrough: false, dotfiles: 'deny', index: false }));
-  app.get('/favicon.ico', (req, res) => res.sendFile(path.join(pub, 'img', 'mark.svg')));
+  app.get('/favicon.ico', (req, res) => res.redirect(301, '/img/mark.svg'));
 
   app.use(express.json({ limit: '200kb' }));
   app.use(express.urlencoded({ extended: false, limit: '200kb' }));
@@ -93,7 +104,7 @@ function createApp() {
   // ── HTML shells (UX redirects only; every API enforces its own authorization)
   const page = (file) => (req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(pub, file));
+    res.sendFile(VIEWS[file]);
   };
   const loginRedirect = (req, res) => res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
 
@@ -120,7 +131,7 @@ function createApp() {
     next();
   }, page('desk.html'));
 
-  app.use((req, res) => res.status(404).sendFile(path.join(pub, '404.html')));
+  app.use((req, res) => res.status(404).sendFile(VIEWS['404.html']));
   app.use(errorHandler);
   return app;
 }

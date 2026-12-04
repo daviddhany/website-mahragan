@@ -294,8 +294,8 @@ export function getSocket() {
   if (!socketPromise) {
     socketPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = '/socket.io/socket.io.min.js';
-      s.onload = () => resolve(window.io({ transports: ['websocket', 'polling'] }));
+      s.src = '/js/vendor/socket.io.min.js';
+      s.onload = () => resolve(window.io({ transports: ['websocket'] })); // WebSocket only: long-polling cannot work across serverless instances
       s.onerror = reject;
       document.head.append(s);
     });

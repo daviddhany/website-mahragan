@@ -34,7 +34,7 @@ function root(visibility) {
 function ensureDirs() {
   for (const v of ['public', 'private']) fs.mkdirSync(root(v), { recursive: true });
 }
-ensureDirs();
+if (env.storageDriver === 'local') ensureDirs(); // Vercel's filesystem is read-only: cloud storage creates nothing on disk
 
 /** Validates declared mime AND magic bytes, returns extension. */
 function inspect(file, allowed) {

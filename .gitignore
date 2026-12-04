@@ -6,3 +6,6 @@ npm-debug.log*
 .test-db/
 
 simulation-output/
+
+.vercel
+.env*

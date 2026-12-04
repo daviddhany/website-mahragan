@@ -9,7 +9,7 @@ const env = require('./config/env');
 /** Socket.IO shares the express session; rooms: user:<id>, staff:support, staff:payments, conv:<id>. */
 function attachSocket(server, sessionMiddleware) {
   const io = new Server(server, {
-    serveClient: true,
+    serveClient: false, // client served from public/js/vendor (static/CDN)
     cors: { origin: false },
     maxHttpBufferSize: 16 * 1024, // clients only send ids/typing pings
     // Cross-Site WebSocket Hijacking guard: browsers always send Origin; it must be this site.

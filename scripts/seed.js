@@ -14,10 +14,10 @@ const { User, District, Church, ActivityCategory, Activity, Team, SystemSettings
 // districts (with codes) and their churches – all editable later from the admin (المناطق والكنائس)
 const { DISTRICT_CHURCHES, churchLabel } = require('../src/data/alexandriaChurches');
 
-async function upsertUser({ fullName, phone, email, role, password }) {
+async function upsertUser({ fullName, phone, email, role, password, mustChangePassword = false }) {
   const exists = await User.findOne({ phone });
   if (exists) return { user: exists, created: false };
-  const user = await User.create({ fullName, phone, email: email || undefined, role, passwordHash: await bcrypt.hash(password, 12) });
+  const user = await User.create({ fullName, phone, email: email || undefined, role, mustChangePassword, passwordHash: await bcrypt.hash(password, 12) });
   return { user, created: true };
 }
 
@@ -46,7 +46,8 @@ async function seedBase() {
     throw new Error('In production SUPER_ADMIN_PASSWORD must be ≥ 12 chars with letters and digits and must not be the example value.');
   }
   const { created } = await upsertUser({
-    fullName: process.env.SUPER_ADMIN_NAME || 'مدير النظام', phone, email: process.env.SUPER_ADMIN_EMAIL, role: 'super_admin', password
+    fullName: process.env.SUPER_ADMIN_NAME || 'مدير النظام', phone, email: process.env.SUPER_ADMIN_EMAIL, role: 'super_admin', password,
+    mustChangePassword: env.isProduction // the seeded password is temporary on a live site
   });
   console.log(created ? `✓ Super admin created (login: ${phone})` : `• Super admin already exists (${phone})`);
 }

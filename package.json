@@ -14,7 +14,7 @@
     "simulate": "node scripts/simulate.js --servants 100 --target 5200"
   },
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -37,5 +37,6 @@
   "overrides": {
     "uuid": "^11.1.1",
     "ws": "^8.23.1"
-  }
+  },
+  "type": "commonjs"
 }
