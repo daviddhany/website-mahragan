@@ -178,12 +178,12 @@ router.get('/teams', requirePerm('activities.manage', 'capacity.manage', 'pricin
   const filter = {};
   const act = v.optionalObjectId(req.query.activity);
   if (act) filter.activity = act;
-  const teams = await Team.find(filter).populate({ path: 'activity', select: 'name category', populate: { path: 'category', select: 'name' } })
+  const teams = await Team.find(filter).populate({ path: 'activity', select: 'name category participation', populate: { path: 'category', select: 'name' } })
     .sort({ activity: 1, sortOrder: 1 }).lean();
   let out = teams.map((t) => ({
     _id: t._id, name: t.name, description: t.description, price: t.price, genderRule: t.genderRule,
     isActive: t.isActive, purchaseOpen: t.purchaseOpen, registrationOpen: t.registrationOpen, sortOrder: t.sortOrder,
-    activity: t.activity && { _id: t.activity._id, name: t.activity.name, category: t.activity.category && t.activity.category.name },
+    activity: t.activity && { _id: t.activity._id, name: t.activity.name, participation: t.activity.participation, category: t.activity.category && t.activity.category.name },
     ...describe(t)
   }));
   if (req.query.state === 'full') out = out.filter((t) => t.isFull);
@@ -191,12 +191,17 @@ router.get('/teams', requirePerm('activities.manage', 'capacity.manage', 'pricin
   res.json(out);
 }));
 
+function readGender(g) {
+  const r = v.oneOf(g, ['male', 'female'], null);
+  if (!r) throw httpError(400, 'اختر لمن هذا الفريق: بنين أو بنات (لا توجد فرق مختلطة)');
+  return r;
+}
 function readTeamBase(b) {
   const name = v.str(b.name, { max: 120 });
   if (name.length < 1) throw httpError(400, 'اسم الفريق مطلوب');
   return {
     name, description: v.str(b.description, { max: 1000 }),
-    genderRule: v.oneOf(b.genderRule, ['any', 'male', 'female'], 'any'),
+    genderRule: readGender(b.genderRule),
     purchaseOpen: b.purchaseOpen === undefined ? true : v.bool(b.purchaseOpen),
     registrationOpen: b.registrationOpen === undefined ? true : v.bool(b.registrationOpen),
     isActive: b.isActive === undefined ? true : v.bool(b.isActive),

@@ -50,7 +50,8 @@ function registrationBlock({ order, item, team, activity }, settings) {
   if (!team || !team.isActive) return 'الفريق غير متاح';
   if (!team.registrationOpen) return 'التسجيل مغلق لهذا الفريق';
   if (isPast(activity.registrationDeadline)) return 'انتهى موعد التسجيل لهذا النشاط';
-  if (item.remaining <= 0) return 'استنفدت الكمية المشتراة لهذا العنصر';
+  // whole-team purchases: children join the purchased teams, they do not use purchased units
+  if ((item.unit || 'child') === 'child' && item.remaining <= 0) return 'استنفدت الكمية المشتراة لهذا العنصر';
   return null;
 }
 
@@ -72,13 +73,14 @@ async function register(req, body, file) {
     if (!child) throw httpError(404, 'المخدوم غير موجود');
   } else {
     const fullName = v.normalizeName(body.fullName);
-    if (!v.isArabicTripleName(fullName)) throw httpError(400, 'اكتب اسم المخدوم ثلاثياً باللغة العربية');
-    const gender = v.oneOf(body.gender, ['male', 'female'], null);
+    if (!v.isArabicTripleName(fullName)) throw httpError(400, 'اكتب اسم المخدوم ثلاثياً فقط بالعربية: اسمه واسم الأب واسم الجد');
+    // boys and girls are separate: a خادم registers boys and a خادمة registers girls
+    const gender = v.oneOf(body.gender, ['male', 'female'], null) || servant.gender;
     if (!gender) throw httpError(400, 'اختر النوع');
     let phone = '';
     if (body.phone) {
       phone = v.phone(body.phone);
-      if (!phone) throw httpError(400, 'رقم الموبايل غير صحيح (11 رقم يبدأ بـ 01)');
+      if (!phone) throw httpError(400, 'رقم موبايل مصري غير صحيح: اكتب 10 أرقام بعد كود مصر (مثال: 1012345678)');
     } else if (settings.childPhoneRequired) throw httpError(400, 'رقم موبايل المخدوم مطلوب');
     const key = nameKey(fullName);
     child = await Child.findOne({ servant: servant._id, nameKey: key });
@@ -98,8 +100,11 @@ async function register(req, body, file) {
     }
   }
 
-  if (team.genderRule !== 'any' && team.genderRule !== child.gender) {
-    throw httpError(409, `هذا الفريق مخصص لـ${GENDER_LABEL[team.genderRule]} فقط`, 'GENDER');
+  if (team.genderRule !== child.gender) {
+    throw httpError(409, `هذا الفريق مخصص لـ${GENDER_LABEL[team.genderRule] || 'نوع آخر'} فقط`, 'GENDER');
+  }
+  if (servant.gender && child.gender !== servant.gender) {
+    throw httpError(409, servant.gender === 'male' ? 'الخادم يسجّل البنين فقط' : 'الخادمة تسجّل البنات فقط', 'GENDER');
   }
   if (await ChildRegistration.exists({ child: child._id, activity: activity._id, status: 'registered' })) {
     throw httpError(409, `${child.fullName} مسجل بالفعل في ${activity.name}`, 'DUPLICATE_REGISTRATION');
@@ -111,11 +116,34 @@ async function register(req, body, file) {
   // team-based activity → the child must join one of this servant's teams for this division
   let squad = null;
   const maxSquad = (activity.squadSize && activity.squadSize.max) || 10;
-  if (activity.participation === 'team') {
+  const wholeTeams = ctx.item.unit === 'team';
+  if (activity.participation === 'team' || wholeTeams) {
     if (!body.squadId) throw httpError(400, 'اختر الفريق الذي سينضم إليه المخدوم', 'SQUAD_REQUIRED');
-    squad = await Squad.findOne({ _id: v.objectId(body.squadId, 'الفريق'), servant: servant._id, activity: activity._id, team: team._id }).lean();
+    const sq = { _id: v.objectId(body.squadId, 'الفريق'), servant: servant._id, activity: activity._id, team: team._id };
+    if (wholeTeams) sq.orderItem = itemId; // only the teams bought in this order item
+    squad = await Squad.findOne(sq).lean();
     if (!squad) throw httpError(404, 'الفريق غير موجود');
     if (squad.memberCount >= maxSquad) throw httpError(409, `الفريق ${squad.code} مكتمل (${maxSquad} أعضاء)`, 'SQUAD_FULL');
+  }
+
+  if (wholeTeams) {
+    // the team (and its place) was already paid for and created: the child only takes a place in it
+    await squads.joinSquad(squad._id, maxSquad);
+    let cert = null;
+    try {
+      if (file) cert = await storage.save(file, { visibility: 'private', folder: 'birth-certificates' });
+      const reg = await ChildRegistration.create({
+        child: child._id, servant: servant._id, order: order._id, orderItem: itemId, activity: activity._id, team: team._id,
+        gender: child.gender, church: child.church, district: child.district, birthCertificate: cert, extra, squad: squad._id
+      });
+      await audit(req, 'registration.create', 'ChildRegistration', reg._id, `تسجيل ${child.fullName} في ${activity.name} – فريق ${squad.code}`);
+      return reg;
+    } catch (e) {
+      await squads.leaveSquad(squad._id);
+      if (cert) await storage.remove(cert.key);
+      if (e.code === 11000) throw httpError(409, `${child.fullName} مسجل بالفعل في ${activity.name}`, 'DUPLICATE_REGISTRATION');
+      throw e;
+    }
   }
 
   // ── 1) consume one purchased unit atomically (prefer a held seat)
@@ -181,6 +209,13 @@ async function cancelRegistration(req, reg) {
   );
   if (!updated) throw httpError(409, 'التسجيل ملغي بالفعل');
   const order = await Order.findById(reg.order);
+  const item = order && order.items.id(reg.orderItem);
+  if (item && item.unit === 'team') {
+    // whole-team purchase: the team keeps its paid place, the child just leaves it
+    if (reg.squad) await squads.leaveSquad(reg.squad);
+    await audit(req, 'registration.cancel', 'ChildRegistration', reg._id, 'إلغاء تسجيل مخدوم', { child: String(reg.child) });
+    return updated;
+  }
   const backToHeld = order && order.status === 'active' && order.reservationMode === 'hold_on_checkout';
   await Order.updateOne(
     { _id: reg.order, 'items._id': reg.orderItem },
@@ -201,7 +236,7 @@ async function editRegistration(req, reg, body, file, { byStaff }) {
   const changes = {};
   if (body.fullName !== undefined) {
     const fullName = v.normalizeName(body.fullName);
-    if (!v.isArabicTripleName(fullName)) throw httpError(400, 'اكتب اسم المخدوم ثلاثياً باللغة العربية');
+    if (!v.isArabicTripleName(fullName)) throw httpError(400, 'اكتب اسم المخدوم ثلاثياً فقط بالعربية: اسمه واسم الأب واسم الجد');
     if (fullName !== child.fullName) {
       changes.fullName = [child.fullName, fullName];
       child.fullName = fullName;
@@ -219,6 +254,9 @@ async function editRegistration(req, reg, body, file, { byStaff }) {
   if (body.squadId && String(body.squadId) !== String(reg.squad || '')) {
     if (activity.participation !== 'team') throw httpError(400, 'هذا النشاط فردي');
     const target = await Squad.findOne({ _id: v.objectId(body.squadId, 'الفريق'), servant: reg.servant, activity: reg.activity, team: reg.team }).lean();
+    // whole-team purchases: a child can only move between teams of the same purchase
+    const cur = reg.squad ? await Squad.findById(reg.squad).select('orderItem').lean() : null;
+    if (target && cur && String(cur.orderItem || '') !== String(target.orderItem || '')) throw httpError(409, 'يمكن النقل فقط بين فرق نفس الطلب');
     if (!target) throw httpError(404, 'الفريق غير موجود');
     await squads.joinSquad(target._id, (activity.squadSize && activity.squadSize.max) || 10);
     if (reg.squad) await squads.leaveSquad(reg.squad);

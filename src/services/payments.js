@@ -55,6 +55,10 @@ async function review(req, paymentId, decision, reason) {
   const orderUpdate = { paymentStatus: status };
   if (status === 'confirmed') orderUpdate.confirmedAt = now;
   await Order.updateOne({ _id: payment.order }, { $set: orderUpdate });
+  // whole teams bought for team activities get their participating teams (and codes) right away
+  if (status === 'confirmed') {
+    try { await require('./squads').materializeSquads(payment.order); } catch (e) { console.warn('[payments] creating teams failed', e.message); }
+  }
 
   await audit(req, `payment.${status}`, 'Payment', payment._id,
     `${status === 'confirmed' ? 'تأكيد' : 'رفض'} دفع الطلب ${current.order.orderNumber} (${payment.amount} ج.م)`,

@@ -36,7 +36,10 @@ const orderItemSchema = new Schema(
     subtotal: { type: Number, required: true, min: 0 },
     registeredCount: { type: Number, default: 0, min: 0 },
     remaining: { type: Number, required: true, min: 0 }, // purchased − registered (atomic counter)
-    heldSeats: { type: Number, default: 0, min: 0 } // seats still held on the team for this item
+    heldSeats: { type: Number, default: 0, min: 0 }, // seats still held on the team for this item
+    // child → one unit = one child place; team → one unit = one whole participating team (Squad).
+    // For team units, registeredCount/remaining count teams created, not children.
+    unit: { type: String, enum: ['child', 'team'], default: 'child' }
   },
   { _id: true }
 );

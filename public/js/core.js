@@ -101,7 +101,7 @@ export async function api(method, url, body) {
   const data = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => ({})) : {};
   if (!res.ok) {
     if (res.status === 401 && api.onUnauthorized) api.onUnauthorized();
-    if (res.status === 403 && ['PASSWORD_CHANGE_REQUIRED', 'MFA_SETUP_REQUIRED'].includes(data.code)) accountGate(data.code);
+    if (res.status === 403 && ['PASSWORD_CHANGE_REQUIRED', 'MFA_SETUP_REQUIRED', 'EMAIL_REQUIRED'].includes(data.code)) accountGate(data.code);
     throw new ApiError(data.error || 'حدث خطأ غير متوقع', res.status, data);
   }
   return data;
@@ -140,7 +140,9 @@ export function toast(message, type = 'info', ms = 3800) {
   toastHost().append(t);
   setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, ms);
 }
-export const toastError = (e) => toast(e && e.message ? e.message : 'حدث خطأ', 'error', 5200);
+// errors from an account gate (password / 2FA / e-mail) are already shown by the gate dialog itself
+const GATE_CODES = ['PASSWORD_CHANGE_REQUIRED', 'MFA_SETUP_REQUIRED', 'EMAIL_REQUIRED'];
+export const toastError = (e) => (GATE_CODES.includes(e?.data?.code) ? null : toast(e && e.message ? e.message : 'حدث خطأ', 'error', 5200));
 
 export function modal({ title, body, foot = '', wide = false, onMount, onClose, locked = false }) {
   const back = document.createElement('div');
@@ -242,7 +244,11 @@ export function deadline(d, label = 'آخر موعد') {
   const soon = days <= 5;
   return html`<span class="deadline ${soon ? 'soon' : ''}">${icon('clock')} ${label}: ${date(d)}${soon ? ` (باقي ${days} يوم)` : ''}</span>`;
 }
-export const phone = (p) => html`<span class="num">${p || '—'}</span>`;
+/** Egyptian numbers are stored as 01xxxxxxxxx and shown as +20 1xxxxxxxxx */
+export const intlPhone = (p) => (/^01\d{9}$/.test(p || '') ? `+20 ${p.slice(1)}` : p || '');
+export const phone = (p) => html`<span class="num" dir="ltr">${p ? intlPhone(p) : '—'}</span>`;
+/** Phone input with a fixed +20 country code: the user types the 10 digits after it. */
+export const phoneInput = ({ name = 'phone', id = name, value = '', required = false } = {}) => html`<div class="phone-input" dir="ltr"><span class="cc">+20</span><input class="input num" id="${id}" name="${name}" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="11" placeholder="1012345678" value="${value && /^01\d{9}$/.test(value) ? value.slice(1) : value}" ${required ? 'required' : ''}></div>`;
 
 export const PAY = {
   awaiting_payment: { label: 'في انتظار الدفع', cls: 'warn' },
@@ -258,7 +264,7 @@ export const SUPPORT = {
 };
 export const supportBadge = (s) => html`<span class="badge ${SUPPORT[s]?.cls || ''}">${SUPPORT[s]?.label || s}</span>`;
 export const GENDER = { male: 'ذكر', female: 'أنثى' };
-export const GENDER_RULE = { any: 'مختلط', male: 'بنين', female: 'بنات' };
+export const GENDER_RULE = { male: 'بنين', female: 'بنات' };
 
 /* ───────────── shared visuals ───────────── */
 export function cover(a, { title = true } = {}) {
@@ -305,7 +311,7 @@ export function getSocket() {
 /** Tiny hash router: routes = [[/^#\/orders\/(\w+)$/, handler], ...] */
 export function hashRouter(routes, fallback) {
   const run = () => {
-    document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove()); // never carry dialogs across pages
+    document.querySelectorAll('.modal-backdrop:not([data-locked])').forEach((m) => m.remove()); // never carry dialogs across pages
     const h = location.hash || '#/';
     for (const [rx, fn] of routes) {
       const m = h.match(rx);
@@ -353,6 +359,27 @@ export function accountGate(code) {
   if (gateOpen || document.querySelector('.modal-backdrop[data-locked]')) return;
   gateOpen = true;
   if (code === 'MFA_SETUP_REQUIRED') return mfaSetupModal({ forced: true });
+  if (code === 'EMAIL_REQUIRED') {
+    // servants from before e-mail sign-in: add an e-mail once, then sign in with it from now on
+    const em = modal({
+      title: 'أضف بريدك الإلكتروني', locked: true,
+      body: html`<p class="muted" style="margin-top:0">الدخول على الموقع أصبح بالبريد الإلكتروني وكلمة المرور. أضف بريدك مرة واحدة لتكمل.</p>
+        <form id="gate-email" class="stack">
+          <div class="field"><label>البريد الإلكتروني</label><input class="input" type="email" name="email" dir="ltr" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="name@gmail.com" required></div>
+          <div class="panel-note danger" id="gate-err" hidden></div>
+        </form>`,
+      foot: html`<button class="btn btn-ghost" id="gate-out">${icon('logout')} خروج</button><button class="btn btn-primary" id="gate-save">حفظ</button>`
+    });
+    em.$('#gate-out').onclick = () => logout();
+    em.$('#gate-save').onclick = (e) => withLoading(e.currentTarget, async () => {
+      try {
+        await api.patch('/api/auth/me', formData(em.$('#gate-email')));
+        toast('تم حفظ البريد الإلكتروني. ادخل به من الآن.', 'success');
+        location.reload();
+      } catch (err) { em.$('#gate-err').hidden = false; em.$('#gate-err').textContent = err.message; }
+    });
+    return;
+  }
   const m = modal({
     title: 'غيّر كلمة المرور المؤقتة', locked: true,
     body: html`<p class="muted" style="margin-top:0">لحماية حسابك، اختر كلمة مرور جديدة خاصة بك قبل المتابعة.</p>
@@ -443,4 +470,5 @@ export function enforceAccountGate(me) {
   if (!me) return;
   if (me.mustChangePassword) accountGate('PASSWORD_CHANGE_REQUIRED');
   else if (me.mfaRequired) accountGate('MFA_SETUP_REQUIRED');
+  else if (me.emailRequired) accountGate('EMAIL_REQUIRED');
 }

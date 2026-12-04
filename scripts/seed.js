@@ -88,16 +88,20 @@ async function seedDemo() {
       { name: 'فردي بنات', price: 80, capacity: 12, genderRule: 'female' },
       { name: 'فردي بنين', price: 80, capacity: 12, genderRule: 'male' }] },
     { name: 'مسابقة الألحان الجماعية', code: 'HY', cat: 'كرازة وألحان', summary: 'أداء جماعي لألحان مختارة من دليل المهرجان', teams: [
-      { name: 'كورال مختلط', price: 120, capacity: 50, genderRule: 'any' },
+      { name: 'كورال بنين', price: 120, capacity: 30, genderRule: 'male' },
       { name: 'كورال بنات', price: 120, capacity: 30, genderRule: 'female' }] },
     { name: 'الحفظ والكرازة', code: 'HF', cat: 'كرازة وألحان', summary: 'حفظ الآيات والمزامير حسب المنهج المقرر', teams: [
-      { name: 'مستوى عام', price: 50, capacityMode: 'unlimited', genderRule: 'any' }] },
+      { name: 'مستوى عام – بنين', price: 50, capacityMode: 'unlimited', genderRule: 'male' },
+      { name: 'مستوى عام – بنات', price: 50, capacityMode: 'unlimited', genderRule: 'female' }] },
     { name: 'الرسم والأشغال الفنية', code: 'AR', cat: 'فنون', summary: 'لوحات وأعمال فنية بموضوع المهرجان', teams: [
-      { name: 'رسم فردي', price: 60, capacity: 40, genderRule: 'any' },
-      { name: 'أشغال جماعية', price: 90, capacity: 25, genderRule: 'any' }],
+      { name: 'رسم فردي – بنين', price: 60, capacity: 20, genderRule: 'male' },
+      { name: 'رسم فردي – بنات', price: 60, capacity: 20, genderRule: 'female' },
+      { name: 'أشغال جماعية – بنين', price: 90, capacity: 15, genderRule: 'male' },
+      { name: 'أشغال جماعية – بنات', price: 90, capacity: 15, genderRule: 'female' }],
       childFields: [{ key: 'grade', label: 'الصف الدراسي', type: 'select', required: true, options: ['أولى إعدادي', 'ثانية إعدادي', 'ثالثة إعدادي'] }] },
     { name: 'البرمجة للمبتدئين', code: 'PR', cat: 'ثقافي وتقني', summary: 'مشروع صغير بلغة Scratch بموضوع المهرجان', teams: [
-      { name: 'فرق ثنائية', price: 100, capacity: 30, genderRule: 'any' }] }
+      { name: 'فرق ثنائية – بنين', price: 100, capacity: 15, genderRule: 'male' },
+      { name: 'فرق ثنائية – بنات', price: 100, capacity: 15, genderRule: 'female' }] }
   ];
   for (const [i, a] of acts.entries()) {
     let act = await Activity.findOne({ name: a.name });

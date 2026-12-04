@@ -18,7 +18,10 @@ const squadSchema = new Schema(
     district: { type: Schema.Types.ObjectId, ref: 'District', default: null, index: true },
     number: { type: Number, required: true, min: 1 },
     code: { type: String, required: true, unique: true },
-    memberCount: { type: Number, default: 0, min: 0 }
+    memberCount: { type: Number, default: 0, min: 0 },
+    // the purchased team unit this team was created from (null for teams of older per-child purchases)
+    order: { type: Schema.Types.ObjectId, ref: 'Order', default: null, index: true },
+    orderItem: { type: Schema.Types.ObjectId, default: null, index: true }
   },
   { timestamps: true }
 );

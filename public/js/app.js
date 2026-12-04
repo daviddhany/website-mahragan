@@ -2,7 +2,7 @@
 import {
   html, mount, $, $$, api, icon, getMe, logout, toast, toastError, modal, confirmDialog, withLoading, formData,
   money, moneyText, num, date, ago, payBadge, PAY, GENDER, GENDER_RULE, cover, empty, loader, deadline, hashRouter,
-  uuid, copyText, getSocket, bindDropzone, dropzone, showFieldErrors, phone, enforceAccountGate
+  uuid, copyText, getSocket, bindDropzone, dropzone, showFieldErrors, phone, phoneInput, enforceAccountGate
 } from './core.js';
 import { renderMarket, renderActivity } from './market.js';
 import { SupportClient } from './support-client.js';
@@ -125,7 +125,8 @@ async function cart() {
   if (!c.items.length) {
     return mount(view, html`${pageTitle('سلة المشتريات')}<div class="card">${empty('السلة فارغة', 'أضف فرقاً من الأنشطة المختلفة ثم ادفعها مرة واحدة', 'cart', html`<a class="btn btn-primary" href="#/market">تصفّح الأنشطة</a>`)}</div>`);
   }
-  mount(view, html`${pageTitle('سلة المشتريات', `${c.items.length} عناصر · ${c.count} مكان`)}
+  const unitWord = (i, n) => (i.unit === 'team' ? (n === 1 ? 'فريق' : 'فرق') : (n === 1 ? 'مخدوم' : 'مخدومين'));
+  mount(view, html`${pageTitle('سلة المشتريات', `${c.items.length} عناصر`)}
     <div class="cart-layout">
       <div class="card">${c.items.map((i) => html`
         <div class="cart-item" data-item="${i._id}">
@@ -134,18 +135,19 @@ async function cart() {
             <div class="row-between" style="align-items:start"><div><b>${i.activity ? i.activity.name : 'عنصر غير متاح'}</b>
               <div class="small muted">${i.team ? i.team.name : ''} ${i.team ? html`· <span class="badge plain">${GENDER_RULE[i.team.genderRule]}</span>` : ''}</div></div>
               <button class="btn btn-ghost btn-icon btn-sm" data-remove aria-label="حذف">${icon('trash')}</button></div>
+            ${i.unit === 'team' ? html`<div class="panel-note small">${icon('users')}<span>تشتري الفريق كاملاً (حتى <b class="num">${i.squadMax}</b> أعضاء للفريق). كل فريق يأخذ كوداً خاصاً بعد تأكيد الدفع.</span></div>` : ''}
             ${i.activity ? deadline(i.activity.purchaseDeadline, 'الشراء حتى') : ''}
             ${i.blockedReason ? html`<div class="panel-note danger small">${i.blockedReason} — احذف العنصر للمتابعة</div>` : ''}
             ${i.warning ? html`<div class="panel-note warn small">${i.warning} — قلّل الكمية</div>` : ''}
             <div class="row-between">
-              <div class="qty"><button type="button" data-step="1" aria-label="زيادة">+</button><input type="number" min="1" max="${c.maxQuantityPerItem}" value="${i.quantity}" data-qty aria-label="الكمية"><button type="button" data-step="-1" aria-label="إنقاص">−</button></div>
-              <div style="text-align:end"><div class="tiny muted">${money(i.unitPrice)} × <span class="num">${i.quantity}</span></div><b class="price">${money(i.subtotal)}</b></div>
+              <div class="stack" style="--gap:4px"><span class="tiny muted">${i.unit === 'team' ? 'عدد الفرق' : 'عدد المخدومين'}</span><div class="qty"><button type="button" data-step="1" aria-label="زيادة">+</button><input type="number" min="1" max="${c.maxQuantityPerItem}" value="${i.quantity}" data-qty aria-label="${i.unit === 'team' ? 'عدد الفرق' : 'عدد المخدومين'}"><button type="button" data-step="-1" aria-label="إنقاص">−</button></div></div>
+              <div style="text-align:end"><div class="tiny muted">${money(i.unitPrice)} ${i.unit === 'team' ? 'للفريق' : 'للمخدوم'} × <span class="num">${i.quantity}</span> ${unitWord(i, i.quantity)}</div><b class="price">${money(i.subtotal)}</b></div>
             </div>
           </div>
         </div>`)}</div>
       <aside class="card card-pad">
         <h3>ملخص الطلب</h3>
-        ${c.items.filter((i) => i.available).map((i) => html`<div class="summary-line small"><span>${i.activity.name} – ${i.team.name} × <span class="num">${i.quantity}</span></span><span>${money(i.subtotal)}</span></div>`)}
+        ${c.items.filter((i) => i.available).map((i) => html`<div class="summary-line small"><span>${i.activity.name} – ${i.team.name} × <span class="num">${i.quantity}</span> ${unitWord(i, i.quantity)}</span><span>${money(i.subtotal)}</span></div>`)}
         <div class="summary-total"><span>الإجمالي</span><span>${money(c.total)}</span></div>
         <div class="panel-note small" style="margin:14px 0">${icon('wallet')}<span>طلب واحد ودفعة واحدة بانستاباي لكل العناصر. ${c.reservationMode === 'hold_on_checkout' ? 'سيتم حجز الأماكن لك فور إنشاء الطلب.' : ''}</span></div>
         <a class="btn btn-primary btn-lg btn-block ${c.canCheckout ? '' : 'is-disabled'}" href="${c.canCheckout ? '#/checkout' : '#/cart'}" ${c.canCheckout ? '' : 'aria-disabled="true" style="opacity:.5;pointer-events:none"'}>متابعة لإتمام الطلب</a>
@@ -313,17 +315,46 @@ async function registerHub() {
   const [slots, children] = await Promise.all([api.get('/api/me/registration/eligible'), api.get('/api/me/children')]);
   const paid = slots.filter((s) => s.paymentStatus === 'confirmed');
   const locked = slots.filter((s) => s.paymentStatus !== 'confirmed');
-  const remaining = paid.reduce((s, x) => s + x.remaining, 0);
+  const remaining = paid.reduce((s, x) => s + openPlaces(x), 0);
   mount(view, html`${pageTitle('تسجيل المخدومين', remaining ? `لديك ${remaining} مكان مدفوع بانتظار أسماء المخدومين` : 'سجّل أسماء المخدومين في الأماكن المدفوعة', html`<a class="btn" href="#/children">${icon('users')} مخدوميني</a>`)}
     ${!paid.length && !locked.length ? html`<div class="card">${empty('لا توجد أماكن مشتراة بعد', 'اشترِ أنشطة أولاً، وبعد تأكيد الدفع سجّل المخدومين هنا', 'child', html`<a class="btn btn-primary" href="#/market">تصفّح الأنشطة</a>`)}</div>` : ''}
     ${paid.length ? html`<h3>أماكن مدفوعة</h3><div class="grid grid-3" style="margin-bottom:26px">${paid.map((s, i) => slotCard(s, i))}</div>` : ''}
     ${locked.length ? html`<h3 class="row">${icon('lock')} بانتظار تأكيد الدفع</h3><p class="small muted">يُفتح التسجيل تلقائياً بعد تأكيد السكرتارية لدفع الطلب.</p>
       <div class="grid grid-3">${locked.map((s) => html`<div class="card slot-card is-locked"><div class="row-between"><b>${s.activityName}</b>${payBadge(s.paymentStatus)}</div>
-        <div class="small muted">${s.teamName} · <span class="num">${s.quantity}</span> مكان · طلب <a class="num" href="#/orders/${s.orderId}">${s.orderNumber}</a></div></div>`)}</div>` : ''}`);
+        <div class="small muted">${s.teamName} · <span class="num">${s.quantity}</span> ${s.unit === 'team' ? 'فريق' : 'مكان'} · طلب <a class="num" href="#/orders/${s.orderId}">${s.orderNumber}</a></div></div>`)}</div>` : ''}`);
   view.querySelectorAll('[data-slot]').forEach((b) => b.addEventListener('click', () => registrationForm(paid[Number(b.dataset.slot)], children)));
 }
 
+/** Places still open for children: per-child units left, or free places inside the purchased whole teams. */
+function openPlaces(s) {
+  if (s.unit !== 'team') return s.remaining;
+  const max = s.squadSize.max;
+  return s.squads.reduce((n, q) => n + Math.max(0, max - q.memberCount), 0) + s.remaining * max;
+}
+
+function teamSlotCard(s, i) {
+  const max = s.squadSize.max;
+  const members = s.squads.reduce((n, q) => n + q.memberCount, 0);
+  const open = openPlaces(s);
+  return html`<div class="card slot-card">
+    <div class="row-between" style="align-items:start"><div><b>${s.activityName}</b><div class="small muted">${s.teamName}</div></div><span class="badge plain">${GENDER_RULE[s.genderRule] || ''}</span></div>
+    <div class="small">اشتريت <b class="num">${s.quantity}</b> ${s.quantity === 1 ? 'فريق' : 'فرق'} كاملة · <span class="muted">حتى ${max} أعضاء للفريق</span></div>
+    <div class="squad-list">
+      ${s.squads.map((q) => html`<div class="squad-chip" title="${q.members.join('، ')}">
+          <b class="code-tag">${q.code}</b><span class="tiny muted">${q.memberCount}/${max} أعضاء</span>
+          <div class="meter ${q.memberCount >= max ? '' : 'warn'}" style="height:5px"><i style="width:${Math.round((q.memberCount / max) * 100)}%"></i></div></div>`)}
+      ${s.remaining > 0 ? html`<div class="tiny muted">${s.remaining} ${s.remaining === 1 ? 'فريق' : 'فرق'} لم يُنشأ بعد — تُنشأ تلقائياً عند توفر مكان.</div>` : ''}
+    </div>
+    <div class="row-between small"><span>مسجّل <b class="num">${members}</b> مخدوم</span><span class="muted">طلب <span class="num">${s.orderNumber}</span></span></div>
+    ${deadline(s.registrationDeadline, 'التسجيل حتى')}
+    ${s.requiresBirthCertificate ? html`<span class="tiny muted">${icon('file')} يتطلب شهادة ميلاد</span>` : ''}
+    ${s.eligible && open > 0 && s.squads.length ? html`<button class="btn btn-primary btn-block" data-slot="${i}">${icon('plus')} إضافة مخدوم لفريق (${open} مكان متاح)</button>`
+      : html`<div class="panel-note ${open === 0 ? 'success' : 'warn'} small">${open === 0 ? 'كل الفرق مكتملة العدد' : s.blockedReason || 'بانتظار إنشاء الفرق'}</div>`}
+  </div>`;
+}
+
 function slotCard(s, i) {
+  if (s.unit === 'team') return teamSlotCard(s, i);
   const pct = s.quantity ? Math.round((s.registered / s.quantity) * 100) : 0;
   return html`<div class="card slot-card">
     <div class="row-between" style="align-items:start"><div><b>${s.activityName}</b><div class="small muted">${s.teamName}</div></div><span class="badge plain">${GENDER_RULE[s.genderRule]}</span></div>
@@ -350,12 +381,13 @@ function squadOptions(slot) {
   const max = slot.squadSize.max;
   const open = slot.squads.filter((q) => q.memberCount < max);
   return html`${slot.squads.map((q) => html`<option value="${q._id}" ${q.memberCount >= max ? 'disabled' : ''} ${open[0] && open[0]._id === q._id ? 'selected' : ''}>${q.code} — ${q.memberCount}/${max} أعضاء${q.memberCount >= max ? ' (مكتمل)' : ''}</option>`)}
-    <option value="__new" ${open.length ? '' : 'selected'}>➕ فريق جديد</option>`;
+    ${slot.unit === 'team' ? '' : html`<option value="__new" ${open.length ? '' : 'selected'}>➕ فريق جديد</option>`}`;
 }
 
 function registrationForm(slot, children) {
-  const eligibleChildren = children.filter((c) => slot.genderRule === 'any' || c.gender === slot.genderRule);
-  const fixedGender = slot.genderRule !== 'any' ? slot.genderRule : null;
+  // boys and girls are separate: the division (and the servant) decide the gender
+  const fixedGender = slot.genderRule || me.gender;
+  const eligibleChildren = children.filter((c) => c.gender === fixedGender);
   const extraFields = (slot.childFields || []).map((f) => html`<div class="field"><label>${f.label}${f.required ? ' *' : ''}</label>
     ${f.type === 'select' ? html`<select class="input" name="extra_${f.key}" ${f.required ? 'required' : ''}><option value="">اختر</option>${f.options.map((o) => html`<option>${o}</option>`)}</select>`
       : html`<input class="input" name="extra_${f.key}" type="${f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}" ${f.required ? 'required' : ''}>`}</div>`);
@@ -363,17 +395,16 @@ function registrationForm(slot, children) {
     title: `تسجيل مخدوم · ${slot.activityName}`,
     wide: true,
     body: html`<form id="child-form" class="stack" novalidate>
-      <div class="panel-note small">${icon('info')}<span>${slot.teamName} · متبقي <b class="num">${slot.remaining}</b> مكان في هذا العنصر · الخادم: <b>${me.fullName}</b></span></div>
+      <div class="panel-note small">${icon('info')}<span>${slot.teamName} · متبقي <b class="num">${openPlaces(slot)}</b> مكان · الخادم: <b>${me.fullName}</b></span></div>
       ${eligibleChildren.length ? html`<div class="field"><label>اختر مخدوماً مسجلاً من قبل (اختياري)</label>
         <select class="input" name="childId"><option value="">— مخدوم جديد —</option>${eligibleChildren.map((c) => html`<option value="${c._id}">${c.fullName}</option>`)}</select></div>` : ''}
       <div id="new-child" class="form-grid">
-        <div class="field span-all"><label for="c-name">اسم المخدوم ثلاثي (بالعربي) *</label><input class="input" id="c-name" name="fullName" required placeholder="مثال: يوسف مينا جرجس"><span class="error-text"></span></div>
+        <div class="field span-all"><label for="c-name">اسم المخدوم ثلاثي (بالعربي) *</label><input class="input" id="c-name" name="fullName" required placeholder="مثال: يوسف مينا جرجس"><span class="hint">ثلاثة أسماء فقط: اسمه واسم الأب واسم الجد</span><span class="error-text"></span></div>
         <div class="field"><span class="label">النوع *</span>
-          <div class="segmented"><label><input type="radio" name="gender" value="male" ${fixedGender === 'male' ? 'checked' : ''} ${fixedGender === 'female' ? 'disabled' : ''}><span>ذكر</span></label>
-          <label><input type="radio" name="gender" value="female" ${fixedGender === 'female' ? 'checked' : ''} ${fixedGender === 'male' ? 'disabled' : ''}><span>أنثى</span></label></div></div>
-        <div class="field"><label for="c-phone">رقم الموبايل ${settings.childPhoneRequired ? '*' : '(اختياري)'}</label><input class="input" id="c-phone" name="phone" dir="ltr" inputmode="tel" placeholder="01xxxxxxxxx"></div>
+          <input type="hidden" name="gender" value="${fixedGender}"><div><span class="badge plain">${fixedGender === 'male' ? 'ولد (بنين)' : 'بنت (بنات)'}</span></div></div>
+        <div class="field"><label for="c-phone">رقم الموبايل ${settings.childPhoneRequired ? '*' : '(اختياري)'}</label>${phoneInput({ id: 'c-phone' })}</div>
       </div>
-      ${slot.participation === 'team' ? html`<div class="field"><label for="c-squad">الفريق *</label>
+      ${slot.participation === 'team' || slot.unit === 'team' ? html`<div class="field"><label for="c-squad">الفريق *</label>
         <select class="input" id="c-squad" name="squadId" required>${squadOptions(slot)}</select>
         <span class="hint">كل فريق له كود خاص (كود الكنيسة + كود النشاط + رقم الفريق). الحد الأقصى ${slot.squadSize.max} أعضاء.</span></div>` : ''}
       ${extraFields.length ? html`<div class="form-grid">${extraFields}</div>` : ''}
@@ -408,7 +439,7 @@ function registrationForm(slot, children) {
     try {
       await api('POST', '/api/me/registrations', fd);
       toast('تم تسجيل المخدوم بنجاح', 'success');
-      slot.remaining -= 1; slot.registered += 1;
+      if (slot.unit !== 'team') { slot.remaining -= 1; slot.registered += 1; }
       if (squadSel) {
         const q = slot.squads.find((x) => String(x._id) === squadSel.value);
         if (q) q.memberCount += 1;
@@ -416,10 +447,11 @@ function registrationForm(slot, children) {
         squadSel.innerHTML = squadOptions(slot).s;
         squadSel.value = slot.squads.find((x) => String(x._id) === keep && x.memberCount < slot.squadSize.max) ? keep : squadSel.options[0].value;
       }
-      if (again && slot.remaining > 0) {
+      if (again && openPlaces(slot) > 0) {
         form.reset(); if (dz) dz.querySelector('.preview')?.remove();
         m.$('#new-child').hidden = false;
-        m.$('.panel-note b.num').textContent = slot.remaining;
+        m.$('.panel-note b.num').textContent = openPlaces(slot);
+        form.querySelector('[name=gender]').value = fixedGender;
         form.querySelector('[name=fullName]').focus();
       } else { m.close(); registerHub(); }
     } catch (err) {
@@ -460,7 +492,7 @@ function editRegistration(r) {
     title: 'تعديل بيانات المخدوم',
     body: html`<form id="edit-form" class="stack">
       <div class="field"><label>الاسم ثلاثي</label><input class="input" name="fullName" value="${r.child?.fullName || ''}" required></div>
-      <div class="field"><label>رقم الموبايل</label><input class="input" name="phone" dir="ltr" value="${r.child?.phone || ''}"></div>
+      <div class="field"><label>رقم الموبايل</label>${phoneInput({ value: r.child?.phone || '' })}</div>
       ${fields}
       <div class="field"><span class="label">استبدال شهادة الميلاد (اختياري)</span>${dropzone('birthCertificate', 'اختر ملفاً جديداً')}</div>
     </form>`,
@@ -489,8 +521,9 @@ async function profile() {
         <h3>بياناتي</h3>
         <div class="field"><label>الاسم ثلاثي</label><input class="input" name="fullName" value="${me.fullName}" required></div>
         <div class="field"><label>الصف الذي تخدمه</label><input class="input" value="${{ 1: 'أولى إعدادي', 2: 'ثانية إعدادي', 3: 'ثالثة إعدادي' }[me.grade] || '—'}" disabled><span class="hint">لتغيير الصف تواصل مع إدارة المهرجان</span></div>
-        <div class="field"><label>كود الخادم</label><input class="input num" value="${me.servantCode || '—'}" dir="ltr" disabled><span class="hint">يتكون من كود المنطقة + كود الكنيسة + رقمك في الكنيسة، ويظل ثابتاً</span></div>
-        <div class="field"><label>رقم الموبايل</label><input class="input" value="${me.phone}" dir="ltr" disabled><span class="hint">لتغيير الرقم تواصل مع الدعم</span></div>
+        <div class="field"><label>كود الخادم</label><input class="input num" value="${me.servantCode || '—'}" dir="ltr" disabled><span class="hint">القطاع + الكنيسة - الصف + (M خادم / F خادمة) - رقمك، مثال E01-1M-01</span></div>
+        <div class="field"><label>البريد الإلكتروني (للدخول)</label><input class="input" type="email" name="email" value="${me.email || ''}" dir="ltr" autocomplete="email" required></div>
+        <div class="field"><label>رقم الموبايل</label>${phoneInput({ value: me.phone, required: true })}</div>
         <div class="field"><label>المنطقة</label><select class="input" id="pf-d"></select></div>
         <div class="field"><label>الكنيسة</label><select class="input" name="church" id="pf-c"></select></div>
         <button class="btn btn-primary" type="submit">حفظ البيانات</button>

@@ -212,7 +212,8 @@ router.get('/servants', requirePerm('servants.view', 'servants.manage'), asyncHa
   const q = v.str(req.query.q, { max: 60 });
   if (q) {
     const rx = new RegExp(escapeRegex(q), 'i');
-    filter.$or = [{ fullName: rx }, { phone: rx }, { servantCode: new RegExp(`^${escapeRegex(q)}`, 'i') }];
+    const digits = v.phone(q); // "+20 10…" / "10…" / "010…" all find the stored 010… number
+    filter.$or = [{ fullName: rx }, { phone: digits || rx }, { email: rx }, { servantCode: new RegExp(`^${escapeRegex(q)}`, 'i') }];
   }
   const [items, total] = await Promise.all([
     User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('church', 'name').populate('district', 'name').lean(),
@@ -227,7 +228,7 @@ router.get('/servants', requirePerm('servants.view', 'servants.manage'), asyncHa
   const cm = new Map(childStats.map((c) => [String(c._id), c.n]));
   res.json({
     items: items.map((u) => ({
-      _id: u._id, servantCode: u.servantCode || '', fullName: u.fullName, phone: u.phone, gender: u.gender, grade: u.grade || null, status: u.status, statusReason: u.statusReason,
+      _id: u._id, servantCode: u.servantCode || '', fullName: u.fullName, phone: u.phone, email: u.email || '', gender: u.gender, grade: u.grade || null, status: u.status, statusReason: u.statusReason,
       church: u.church, district: u.district, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt,
       orders: (om.get(String(u._id)) || {}).orders || 0, paid: (om.get(String(u._id)) || {}).paid || 0, registrations: cm.get(String(u._id)) || 0
     })),

@@ -85,7 +85,7 @@ function buildTopbar() {
     can('users.manage') && ['user', 'key', 'حساب موظف']
   ].filter(Boolean);
   mount('#top-quick', html`
-    ${quick.length ? html`<div class="pop-wrap"><button class="btn btn-accent btn-sm" id="quick-btn" aria-haspopup="menu">${icon('plus')} جديد</button>
+    ${quick.length ? html`<div class="pop-wrap"><button class="btn btn-accent btn-sm" id="quick-btn" aria-haspopup="menu" aria-label="إضافة جديد">${icon('plus')}<span class="btn-label">جديد</span></button>
       <div class="pop" id="quick-menu" role="menu" hidden>${quick.map(([k, i, l]) => html`<button class="pop-item" data-quick="${k}" role="menuitem">${icon(i)} ${l}</button>`)}</div></div>` : ''}
     <div class="pop-wrap"><button class="btn btn-ghost btn-icon bell" id="bell" aria-label="التنبيهات">${icon('bell')}<span class="bell-dot" id="bell-dot" hidden></span></button>
       <div class="pop" id="bell-menu" hidden></div></div>
@@ -182,6 +182,9 @@ function top(title, actions = '') {
     const res = bindPill(tl, { variant: 'line', selector: '.tab.is-active', from: prev });
     res.pill.__group = group;
     lastTabPill = res.pill;
+    // on phones the tab row scrolls sideways: bring the selected tab into view
+    const act = tl.querySelector('.tab.is-active');
+    if (act && tl.scrollWidth > tl.clientWidth) tl.scrollLeft += act.getBoundingClientRect().left - tl.getBoundingClientRect().left - (tl.clientWidth - act.offsetWidth) / 2;
   }
 }
 
@@ -372,15 +375,16 @@ async function activityForm(a = {}, reload) {
     body: html`<form class="form-grid" id="af">
       <div class="field"><label>اسم النشاط *</label><input class="input" name="name" value="${a.name || ''}" required placeholder="${presetCat && presetCat.requiresBirthCertificate ? 'مثال: الكرة الطائرة' : 'مثال: مسابقة الخط العربي'}"></div>
       <div class="field"><label>كود النشاط</label><input class="input" name="code" dir="ltr" maxlength="4" value="${a.code || ''}" placeholder="مثال: FB" style="text-transform:uppercase">
-        <span class="hint">2–4 حروف إنجليزية/أرقام، يُضاف لكود الخادم (M02-007-FB). اتركه فارغاً للتوليد التلقائي.</span></div>
+        <span class="hint">2–4 حروف إنجليزية/أرقام، يُضاف لكود الخادم (E01-1M-01-FB). اتركه فارغاً للتوليد التلقائي.</span></div>
       <div class="field"><label>التصنيف *</label><select class="input" name="category" required><option value="">اختر</option>${cats.map((c) => html`<option value="${c._id}" ${String(a.category?._id || a.category) === String(c._id) ? 'selected' : ''}>${c.name}${c.requiresBirthCertificate ? ' (رياضي)' : ''}</option>`)}</select></div>
       <div class="field"><span class="label">طريقة المشاركة</span>
         <div class="segmented"><label><input type="radio" name="participation" value="individual" ${a.participation !== 'team' ? 'checked' : ''}><span>فردي</span></label>
-        <label><input type="radio" name="participation" value="team" ${a.participation === 'team' ? 'checked' : ''}><span>فرق (كل فريق بكود)</span></label></div></div>
+        <label><input type="radio" name="participation" value="team" ${a.participation === 'team' ? 'checked' : ''}><span>فرق (يُشترى الفريق كاملاً)</span></label></div>
+        <span class="hint" id="price-hint">${a.participation === 'team' ? 'السعر والسعة لكل فريق كامل: الخادم يشتري عدد الفرق (5 فرق = 5 × سعر الفريق).' : 'السعر والسعة لكل مخدوم.'}</span></div>
       <div class="field" id="squad-size" ${a.participation === 'team' ? '' : 'hidden'}><label>عدد أعضاء الفريق</label>
         <div class="row" style="flex-wrap:nowrap"><input class="input" type="number" name="squadMin" min="1" max="100" value="${a.squadSize?.min ?? 5}" placeholder="من"><span>إلى</span><input class="input" type="number" name="squadMax" min="1" max="100" value="${a.squadSize?.max ?? 7}" placeholder="حتى"></div>
         <span class="hint">كود الفريق = كود الكنيسة + كود النشاط + رقم الفريق (مثال E02FB01)</span></div>
-      ${isNew ? html`<div class="field span-all"><span class="label">فئات النشاط (كل فئة بسعرها وسعتها)</span>
+      ${isNew ? html`<div class="field span-all"><span class="label">فئات النشاط: بنين وبنات منفصلين دائماً (كل فئة بسعرها وسعتها)</span>
         <div id="tm-list" class="stack" style="--gap:8px"></div>
         <div class="row"><button type="button" class="btn btn-sm btn-soft" id="tm-add">${icon('plus')} إضافة فريق</button><span class="hint">اترك السعة فارغة لسعة غير محدودة. يمكنك تعديل الفرق لاحقاً.</span></div></div>
       <details class="span-all more-settings"><summary>إعدادات إضافية (اختياري): المواعيد، الوصف، الصورة، المرفقات، الحقول الإضافية</summary><div class="form-grid" style="margin-top:14px">` : ''}
@@ -402,7 +406,14 @@ async function activityForm(a = {}, reload) {
     </form>`,
     foot: html`<button class="btn btn-ghost" data-close>إلغاء</button><button class="btn btn-primary" id="s">${isNew ? 'إضافة النشاط وفرقه' : 'حفظ النشاط'}</button>`
   });
-  m.$('#af').addEventListener('change', (e) => { if (e.target.name === 'participation') m.$('#squad-size').hidden = e.target.value !== 'team'; });
+  const syncUnit = () => {
+    const team = m.$('#af [name=participation]:checked')?.value === 'team';
+    m.$('#squad-size').hidden = !team;
+    m.$('#price-hint').textContent = team ? 'السعر والسعة لكل فريق كامل: الخادم يشتري عدد الفرق (5 فرق = 5 × سعر الفريق).' : 'السعر والسعة لكل مخدوم.';
+    m.el.querySelectorAll('#tm-list [data-t=price]').forEach((i) => { i.placeholder = team ? 'سعر الفريق ج.م' : 'السعر للمخدوم ج.م'; });
+    m.el.querySelectorAll('#tm-list [data-t=capacity]').forEach((i) => { i.placeholder = team ? 'عدد الفرق (فارغ = مفتوح)' : 'عدد المخدومين (فارغ = مفتوح)'; });
+  };
+  m.$('#af').addEventListener('change', (e) => { if (e.target.name === 'participation') syncUnit(); });
   // ── team rows (new activity only)
   const tmList = m.$('#tm-list');
   let teamsTouched = false;
@@ -417,6 +428,7 @@ async function activityForm(a = {}, reload) {
     row.querySelector('button').onclick = () => { row.remove(); teamsTouched = true; };
     row.addEventListener('input', () => { teamsTouched = true; });
     tmList.append(row);
+    syncUnit();
   };
   const suggestTeams = () => {
     if (!tmList || teamsTouched) return;
@@ -427,7 +439,10 @@ async function activityForm(a = {}, reload) {
       if (teamRadio) { teamRadio.checked = true; m.$('#squad-size').hidden = false; }
       addTeam({ name: 'فريق بنين', genderRule: 'male', capacity: 20 });
       addTeam({ name: 'فريق بنات', genderRule: 'female', capacity: 20 });
-    } else addTeam({ name: 'فريق عام', genderRule: 'any', capacity: 30 });
+    } else {
+      addTeam({ name: 'بنين', genderRule: 'male', capacity: 30 });
+      addTeam({ name: 'بنات', genderRule: 'female', capacity: 30 });
+    }
   };
   if (tmList) {
     suggestTeams();
@@ -521,19 +536,20 @@ async function activities() {
   view.querySelectorAll('.cat-add').forEach((b) => b.addEventListener('click', () => activityForm({ category: b.dataset.cat }, reload)));
 }
 
-function teamForm(t, activityId, reload) {
+function teamForm(t, activityId, reload, participation) {
+  const perTeam = (participation || t.activity?.participation) === 'team';
   const m = modal({
     title: t._id ? `تعديل فريق: ${t.name}` : 'فريق جديد',
     body: html`<form class="form-grid" id="tf">
       <div class="field span-all"><label>اسم الفريق *</label><input class="input" name="name" value="${t.name || ''}" ${can('activities.manage') ? '' : 'disabled'} required></div>
       <div class="field span-all"><label>وصف</label><input class="input" name="description" value="${t.description || ''}" ${can('activities.manage') ? '' : 'disabled'}></div>
-      <div class="field"><label>السعر للمخدوم (ج.م)</label><input class="input" type="number" min="0" step="0.5" name="price" value="${t.price ?? ''}" ${t._id && !can('pricing.manage') ? 'disabled' : ''} required>
+      <div class="field"><label>${perTeam ? 'سعر الفريق كاملاً (ج.م)' : 'السعر للمخدوم (ج.م)'}</label><input class="input" type="number" min="0" step="0.5" name="price" value="${t.price ?? ''}" ${t._id && !can('pricing.manage') ? 'disabled' : ''} required>
         <span class="hint">تغيير السعر لا يؤثر على الطلبات السابقة</span></div>
-      <div class="field"><label>الفئة</label><select class="input" name="genderRule" ${can('activities.manage') ? '' : 'disabled'}>${Object.entries(GENDER_RULE).map(([v, l]) => html`<option value="${v}" ${t.genderRule === v ? 'selected' : ''}>${l}</option>`)}</select></div>
+      <div class="field"><label>لمن هذا الفريق</label><select class="input" name="genderRule" ${can('activities.manage') ? '' : 'disabled'}>${Object.entries(GENDER_RULE).map(([v, l]) => html`<option value="${v}" ${t.genderRule === v ? 'selected' : ''}>${l}</option>`)}</select></div>
       <div class="field"><span class="label">نوع السعة</span><div class="segmented">
         <label><input type="radio" name="capacityMode" value="limited" ${t.capacityMode !== 'unlimited' ? 'checked' : ''} ${t._id && !can('capacity.manage') ? 'disabled' : ''}><span>محدودة</span></label>
         <label><input type="radio" name="capacityMode" value="unlimited" ${t.capacityMode === 'unlimited' ? 'checked' : ''} ${t._id && !can('capacity.manage') ? 'disabled' : ''}><span>غير محدودة</span></label></div></div>
-      <div class="field" id="cap-field"><label>السعة القصوى</label><input class="input" type="number" min="0" name="capacity" value="${t.capacity ?? 20}" ${t._id && !can('capacity.manage') ? 'disabled' : ''}>
+      <div class="field" id="cap-field"><label>${perTeam ? 'أقصى عدد فرق' : 'السعة القصوى (مخدومين)'}</label><input class="input" type="number" min="0" name="capacity" value="${t.capacity ?? 20}" ${t._id && !can('capacity.manage') ? 'disabled' : ''}>
         ${t._id ? html`<span class="hint">مسجّل حالياً <b class="num">${t.registeredCount}</b> + محجوز <b class="num">${t.heldCount || 0}</b></span>` : ''}</div>
       <div class="span-all panel-note warn small" id="cap-warn" hidden></div>
       ${can('activities.manage') ? html`<label class="check"><input type="checkbox" name="purchaseOpen" ${t.purchaseOpen !== false ? 'checked' : ''}> الشراء مفتوح</label>
@@ -588,9 +604,9 @@ async function activityDetail(id) {
           <td>${capacityMeter(t)}${t.overCapacity ? html`<div class="tiny" style="color:var(--danger)">${icon('alert')} المسجلين أكثر من السعة</div>` : ''}</td>
           <td>${t.isActive ? html`<span class="badge success">مفعّل</span>` : html`<span class="badge">متوقف</span>`}</td></tr>`)}</tbody></table></div>`
         : empty('لا توجد فرق', 'أضف فرقاً بأسعار وسعات مختلفة', 'layers')}</div></div>`);
-  view.querySelectorAll('[data-t]').forEach((r) => r.addEventListener('click', () => teamForm(a.teams[Number(r.dataset.t)], a._id, reload)));
+  view.querySelectorAll('[data-t]').forEach((r) => r.addEventListener('click', () => teamForm(a.teams[Number(r.dataset.t)], a._id, reload, a.participation)));
   $('#edit')?.addEventListener('click', () => activityForm(a, reload));
-  $('#add-team')?.addEventListener('click', () => teamForm({}, a._id, reload));
+  $('#add-team')?.addEventListener('click', () => teamForm({}, a._id, reload, a.participation));
 }
 
 /* ───────────── teams / capacity board ───────────── */
@@ -625,7 +641,7 @@ async function orderModal(id, reload) {
         <dt>التاريخ</dt><dd>${date(o.createdAt, true)}</dd><dt>حالة الدفع</dt><dd>${payBadge(o.paymentStatus)}</dd><dt>الطلب</dt><dd>${o.status === 'active' ? 'نشط' : html`<span class="badge danger">ملغي</span> ${o.cancelReason}`}</dd>
         <dt>حجز الأماكن</dt><dd>${o.reservationMode === 'hold_on_checkout' ? 'محجوزة عند الطلب' : 'بدون حجز'}</dd></dl>
       <div><div class="table-wrap"><table class="table"><thead><tr><th>العنصر</th><th>العدد</th><th>سعر وقت الشراء</th><th>مسجّل</th></tr></thead>
-        <tbody>${o.items.map((i) => html`<tr><td><b>${i.activityName}</b><div class="tiny muted">${i.teamName}</div></td><td class="num">${i.quantity}</td><td>${money(i.subtotal)}<div class="tiny muted">${money(i.unitPrice)}</div></td><td class="num">${i.registeredCount}</td></tr>`)}</tbody></table></div>
+        <tbody>${o.items.map((i) => html`<tr><td><b>${i.activityName}</b><div class="tiny muted">${i.teamName}</div></td><td class="num">${i.quantity}${i.unit === 'team' ? html` <span class="tiny muted">${i.quantity === 1 ? 'فريق' : 'فرق'}</span>` : ''}</td><td>${money(i.subtotal)}<div class="tiny muted">${money(i.unitPrice)}</div></td><td class="num">${i.registeredCount}</td></tr>`)}</tbody></table></div>
         <div class="summary-total"><span>الإجمالي</span><span>${money(o.total)}</span></div></div></div>
       ${p ? html`<hr class="divider"><h3>الدفع</h3><div class="row">${p.proof ? html`<a class="btn btn-soft btn-sm" href="/api/files/payment/${p._id}" target="_blank" rel="noopener">${icon('eye')} عرض الإثبات</a>` : ''}
         ${p.reviewedBy ? html`<span class="small muted">راجعه ${p.reviewedBy.fullName} · ${date(p.reviewedAt, true)}</span>` : ''}
@@ -795,7 +811,7 @@ async function servants() {
     onRow: (s, reload) => servantModal(s._id, reload),
     columns: [
       { label: 'الكود', render: (s) => html`<b class="code-tag">${s.servantCode || '—'}</b>` },
-      { label: 'الخادم', render: (s) => html`<b>${s.fullName}</b><div class="tiny muted">${phone(s.phone)}</div>` },
+      { label: 'الخادم', render: (s) => html`<b>${s.fullName}</b><div class="tiny muted">${phone(s.phone)}${s.email ? html` · <span dir="ltr">${s.email}</span>` : ''}</div>` },
       { label: 'الصف', render: (s) => (s.grade ? html`<span class="badge plain">${GRADE_NAMES[s.grade]}</span>` : html`<span class="badge warn plain">غير محدد</span>`) },
       { label: 'الكنيسة', render: (s) => html`${s.church?.name || '—'}<div class="tiny muted">${s.district?.name || ''}</div>` },
       { label: 'الطلبات', render: (s) => html`<span class="num">${s.orders}</span>` },
@@ -810,7 +826,7 @@ async function servantModal(id, reload) {
   const { servant: s, orders: os, registrations: rs, activityCodes = [] } = await api.get(`/api/admin/servants/${id}`);
   const m = modal({
     title: `${s.fullName} · ${s.servantCode || ''}`, wide: true,
-    body: html`<dl class="kv"><dt>كود الخادم</dt><dd><b class="code-tag">${s.servantCode || '—'}</b></dd><dt>الموبايل</dt><dd>${phone(s.phone)}</dd><dt>النوع</dt><dd>${s.gender === 'male' ? 'خادم' : 'خادمة'}</dd>
+    body: html`<dl class="kv"><dt>كود الخادم</dt><dd><b class="code-tag">${s.servantCode || '—'}</b></dd><dt>البريد</dt><dd dir="ltr" style="text-align:start">${s.email || '—'}</dd><dt>الموبايل</dt><dd>${phone(s.phone)}</dd><dt>النوع</dt><dd>${s.gender === 'male' ? 'خادم' : 'خادمة'}</dd>
       <dt>الصف</dt><dd>${can('servants.manage') ? html`<select class="input" id="grade-sel" style="min-height:36px;width:auto;display:inline-block">${!s.grade ? html`<option value="">غير محدد</option>` : ''}${Object.entries(GRADE_NAMES).map(([y, n]) => html`<option value="${y}" ${Number(y) === s.grade ? 'selected' : ''}>${n}</option>`)}</select>` : (GRADE_NAMES[s.grade] || '—')}</dd><dt>الكنيسة</dt><dd>${s.church?.name || '—'} · ${s.district?.name || ''}</dd>
       <dt>الحالة</dt><dd>${s.status}${s.statusReason ? ` — ${s.statusReason}` : ''}</dd><dt>آخر دخول</dt><dd>${s.lastLoginAt ? ago(s.lastLoginAt) : '—'}</dd></dl>
       ${activityCodes.length ? html`<hr class="divider"><h3>أكواد الأنشطة</h3><div class="row">${activityCodes.map((c) => html`<span class="code-pill"><b class="num">${c.code}</b><span>${c.activity}</span></span>`)}</div>` : ''}
@@ -1071,7 +1087,7 @@ async function settings() {
         <option value="hold_on_checkout" ${s.reservationMode === 'hold_on_checkout' ? 'selected' : ''}>حجز الأماكن عند إنشاء الطلب (يُحرَّر عند الإلغاء)</option>
         <option value="none" ${s.reservationMode === 'none' ? 'selected' : ''}>بدون حجز – السعة تُطبَّق عند تسجيل المخدوم فقط</option></select>
         <span class="hint">الحجز يضمن للخادم أماكنه بعد الشراء ويمنع بيع أماكن أكثر من السعة.</span></div>
-      <label class="check"><input type="checkbox" name="enforceServantGender" ${s.enforceServantGender ? 'checked' : ''}> الخادم يشتري فقط فرق نوعه (بنين/بنات)</label>
+      <div class="panel-note small">${icon('info')}<span>البنين والبنات منفصلين دائماً: الخادم يرى ويشتري فرق البنين فقط، والخادمة فرق البنات فقط.</span></div>
       <label class="check"><input type="checkbox" name="childPhoneRequired" ${s.childPhoneRequired ? 'checked' : ''}> رقم موبايل المخدوم إلزامي</label>
       <label class="check"><input type="checkbox" name="requireStaffMfa" ${s.requireStaffMfa ? 'checked' : ''}> التحقق بخطوتين إلزامي لكل حسابات الإدارة</label>
       <div class="form-grid">
@@ -1113,7 +1129,7 @@ async function settings() {
     withLoading(e.submitter, async () => {
       const form = e.target;
       const fd = new FormData(form);
-      ['marketplaceOpen', 'registrationOpen', 'enforceServantGender', 'childPhoneRequired', 'requireStaffMfa', 'removeQr'].forEach((k) => fd.set(k, !!form[k]?.checked));
+      ['marketplaceOpen', 'registrationOpen', 'childPhoneRequired', 'requireStaffMfa', 'removeQr'].forEach((k) => fd.set(k, !!form[k]?.checked));
       if (!fd.get('qrImage')?.size) fd.delete('qrImage');
       fd.set('faq', JSON.stringify([...faq.children].map((r) => ({ q: r.querySelector('[data-q]').value, a: r.querySelector('[data-a]').value }))));
       try { await api('PUT', '/api/admin/settings', fd); toast('تم حفظ الإعدادات', 'success'); settings(); } catch (err) { toastError(err); }

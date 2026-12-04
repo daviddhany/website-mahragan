@@ -13,14 +13,40 @@ function str(v, { max = 500 } = {}) {
 function normalizeName(v) {
   return str(v, { max: 120 }).replace(/\s+/g, ' ');
 }
-/** Egyptian mobile number: 11 digits starting with 010/011/012/015 */
+/**
+ * Egyptian mobile number. Accepts "01xxxxxxxxx", "1xxxxxxxxx" (typed after a fixed +20),
+ * "+201xxxxxxxxx", "00201…" or "201…". Stored canonically as 11 digits "01xxxxxxxxx".
+ */
 function phone(v) {
-  const p = normalizeDigits(typeof v === 'object' ? '' : v).replace(/[\s-]/g, '');
+  let p = normalizeDigits(typeof v === 'object' ? '' : v).replace(/[\s\-()]/g, '');
+  if (p.startsWith('+')) p = p.slice(1);
+  if (p.startsWith('0020')) p = p.slice(4);
+  else if (p.startsWith('20') && p.length === 12) p = p.slice(2);
+  if (/^1[0125]\d{8}$/.test(p)) p = `0${p}`;
   return /^01[0125]\d{8}$/.test(p) ? p : null;
 }
+/** "01xxxxxxxxx" → "+20 1xx xxx xxxx" for display */
+function intlPhone(p) {
+  return /^01\d{9}$/.test(p || '') ? `+20${p.slice(1)}` : p || '';
+}
+const EMAIL_RX = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$/;
+function email(v) {
+  const e = str(v, { max: 120 }).toLowerCase();
+  return EMAIL_RX.test(e) ? e : null;
+}
+/** Words of a name, keeping compound first parts together: "عبد المسيح", "أبو سيفين". */
+function nameWords(v) {
+  const parts = normalizeName(v).split(' ').filter(Boolean);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (/^(عبد|ابو|أبو|ابا|أبا)$/.test(parts[i]) && parts[i + 1]) { out.push(`${parts[i]} ${parts[i + 1]}`); i++; } else out.push(parts[i]);
+  }
+  return out;
+}
+/** Exactly three Arabic names (the person, the father, the grandfather) — not two, not four. */
 function isArabicTripleName(v) {
   const n = normalizeName(v);
-  return /^[؀-ۿ\s]+$/.test(n) && n.split(' ').length >= 3;
+  return /^[؀-ۿ\s]+$/.test(n) && nameWords(n).length === 3;
 }
 function objectId(v, label = 'المعرّف') {
   if (typeof v !== 'string' && !(v instanceof mongoose.Types.ObjectId)) throw httpError(400, `${label} غير صالح`);
@@ -57,6 +83,6 @@ function ensure(cond, message) {
   if (!cond) throw httpError(400, message);
 }
 module.exports = {
-  normalizeDigits, str, normalizeName, phone, isArabicTripleName, objectId, optionalObjectId,
+  normalizeDigits, str, normalizeName, phone, intlPhone, email, nameWords, isArabicTripleName, objectId, optionalObjectId,
   int, money, bool, date, oneOf, ensure
 };

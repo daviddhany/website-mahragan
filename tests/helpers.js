@@ -35,6 +35,24 @@ async function boot() {
   };
 }
 
+/**
+ * Servants sign in with e-mail now. Older tests sign up with a phone only, so the harness gives every
+ * such sign-up the e-mail s<phone>@test.example and translates a later login by that phone to it.
+ */
+const servantEmails = new Map();
+function withTestEmail(path, body) {
+  if (!body || body instanceof FormData || typeof body !== 'object') return body;
+  if (path === '/api/auth/register' && body.email === undefined && typeof body.phone === 'string') {
+    const email = `s${body.phone.replace(/\D/g, '')}@test.example`;
+    servantEmails.set(body.phone, email);
+    return { ...body, email };
+  }
+  if (path === '/api/auth/login' && typeof body.identifier === 'string' && servantEmails.has(body.identifier)) {
+    return { ...body, identifier: servantEmails.get(body.identifier) };
+  }
+  return body;
+}
+
 class Client {
   constructor(base) { this.base = base; this.jar = {}; }
   cookieHeader() { return Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join('; '); }
@@ -46,6 +64,7 @@ class Client {
     }
   }
   async req(method, path, body, { csrf = true, raw = false } = {}) {
+    body = withTestEmail(path, body);
     if (!this.jar.mh_csrf) { const r = await fetch(this.base + '/api/health', { headers: { cookie: this.cookieHeader() } }); this.store(r); }
     const headers = { cookie: this.cookieHeader(), accept: 'application/json' };
     if (csrf && method !== 'GET') headers['x-csrf-token'] = decodeURIComponent(this.jar.mh_csrf);

@@ -59,9 +59,9 @@ before(async () => {
   const drawing = await M.Activity.create({ name: 'الرسم', category: arts._id, purchaseDeadline: future, registrationDeadline: future });
   ids.football = football._id; ids.drawing = drawing._id;
   ids.teamA = (await M.Team.create({ activity: football._id, name: 'فريق أ', price: 150, capacity: 20, genderRule: 'male' }))._id;
-  ids.teamB = (await M.Team.create({ activity: football._id, name: 'فريق ب', price: 120, capacity: 35 }))._id;
-  ids.teamC = (await M.Team.create({ activity: drawing._id, name: 'رسم فردي', price: 60, capacity: 50 }))._id;
-  ids.teamU = (await M.Team.create({ activity: drawing._id, name: 'مفتوح', price: 10, capacityMode: 'unlimited' }))._id;
+  ids.teamB = (await M.Team.create({ activity: football._id, name: 'فريق ب', price: 120, capacity: 35, genderRule: 'male' }))._id;
+  ids.teamC = (await M.Team.create({ activity: drawing._id, name: 'رسم فردي', price: 60, capacity: 50, genderRule: 'male' }))._id;
+  ids.teamU = (await M.Team.create({ activity: drawing._id, name: 'مفتوح', price: 10, capacityMode: 'unlimited', genderRule: 'male' }))._id;
   // most tests register many servants in one church → lift the per-church limit; the limit has its own test
   await M.SystemSettings.updateOne({ key: 'main' }, { $set: { servantsPerGrade: 1000 } }, { upsert: true });
   require('../src/services/core').invalidateSettings();
@@ -280,7 +280,7 @@ describe('Variable team capacity', () => {
   test('concurrent registrations can never exceed capacity (no reservation mode)', async () => {
     await M.SystemSettings.updateOne({ key: 'main' }, { $set: { reservationMode: 'none' } });
     require('../src/services/core').invalidateSettings();
-    const t = await M.Team.create({ activity: ids.drawing, name: 'سعة 3', price: 5, capacity: 3 });
+    const t = await M.Team.create({ activity: ids.drawing, name: 'سعة 3', price: 5, capacity: 3, genderRule: 'male' });
     const s1 = await newServant(); const s2 = await newServant();
     const o1 = await buyAndConfirm(s1, [[t._id, 3]]);
     const o2 = await buyAndConfirm(s2, [[t._id, 3]]);
@@ -316,7 +316,7 @@ describe('Variable team capacity', () => {
   });
 
   test('concurrent checkouts cannot over-sell held seats', async () => {
-    const t = await M.Team.create({ activity: ids.drawing, name: 'سعة 2', price: 5, capacity: 2 });
+    const t = await M.Team.create({ activity: ids.drawing, name: 'سعة 2', price: 5, capacity: 2, genderRule: 'male' });
     const a = await newServant(); const b = await newServant();
     await a.post('/api/me/cart/items', { teamId: String(t._id), quantity: 2 });
     await b.post('/api/me/cart/items', { teamId: String(t._id), quantity: 2 });
@@ -385,10 +385,10 @@ describe('Servant & activity codes', () => {
     const a = await reg('مينا جرجس فهمي', c2.data._id);
     const b = await reg('بيتر عادل نبيل', c2.data._id);
     const x = await reg('كيرلس سمير لبيب', c1.data._id);
-    assert.equal(a.code, 'M02-001');
-    assert.equal(b.code, 'M02-002');
-    assert.equal(x.code, 'M01-001');
-    assert.equal((await a.c.get('/api/auth/me')).data.user.servantCode, 'M02-001');
+    assert.equal(a.code, 'M02-1M-01');
+    assert.equal(b.code, 'M02-1M-02');
+    assert.equal(x.code, 'M01-1M-01');
+    assert.equal((await a.c.get('/api/auth/me')).data.user.servantCode, 'M02-1M-01');
 
     const fd = new FormData();
     fd.append('name', 'كرة السلة'); fd.append('code', 'BB'); fd.append('category', String((await M.ActivityCategory.findOne({ name: 'فنون' }))._id));
@@ -397,26 +397,26 @@ describe('Servant & activity codes', () => {
     assert.equal(act.data.code, 'BB');
     const fd2 = new FormData(); fd2.append('name', 'نشاط مكرر'); fd2.append('code', 'BB'); fd2.append('category', act.data.category);
     assert.equal((await ctx.admin.req('POST', '/api/admin/activities', fd2)).status, 409, 'activity code is unique');
-    const team = await ctx.admin.post('/api/admin/teams', { activity: act.data._id, name: 'فريق', price: 20, capacity: 10 });
+    const team = await ctx.admin.post('/api/admin/teams', { activity: act.data._id, name: 'فريق', price: 20, capacity: 10, genderRule: 'male' });
     const orderId = await buyAndConfirm(a.c, [[team.data._id, 2]]);
 
     const slots = (await a.c.get('/api/me/registration/eligible')).data;
-    assert.equal(slots.find((s) => String(s.orderId) === String(orderId)).participantCode, 'M02-001-BB');
+    assert.equal(slots.find((s) => String(s.orderId) === String(orderId)).participantCode, 'M02-1M-01-BB');
     const ov = (await a.c.get('/api/me/overview')).data;
-    assert.equal(ov.servantCode, 'M02-001');
-    assert.deepEqual(ov.activityCodes.map((c) => c.code), ['M02-001-BB']);
+    assert.equal(ov.servantCode, 'M02-1M-01');
+    assert.deepEqual(ov.activityCodes.map((c) => c.code), ['M02-1M-01-BB']);
     const order = await M.Order.findById(orderId);
     assert.equal((await regChild(a.c, orderId, order.items[0]._id, 'يوسف مينا جرجس')).status, 201);
-    assert.equal((await a.c.get('/api/me/registrations')).data[0].participantCode, 'M02-001-BB');
+    assert.equal((await a.c.get('/api/me/registrations')).data[0].participantCode, 'M02-1M-01-BB');
 
-    const search = await ctx.admin.get('/api/admin/servants?q=M02-002');
-    assert.deepEqual(search.data.items.map((s) => s.servantCode), ['M02-002']);
+    const search = await ctx.admin.get('/api/admin/servants?q=M02-1M-02');
+    assert.deepEqual(search.data.items.map((s) => s.servantCode), ['M02-1M-02']);
     const csv = await (await ctx.admin.get('/api/admin/export/registrations?format=csv', { raw: true })).text();
-    assert.match(csv, /M02-001-BB/);
+    assert.match(csv, /M02-1M-01-BB/);
 
     // stable: moving church does not change an issued code
     await a.c.patch('/api/auth/me', { church: c1.data._id });
-    assert.equal((await a.c.get('/api/auth/me')).data.user.servantCode, 'M02-001');
+    assert.equal((await a.c.get('/api/auth/me')).data.user.servantCode, 'M02-1M-01');
   });
 });
 
@@ -500,7 +500,7 @@ describe('Servants per church: one per school year per gender (3 + 3)', () => {
 });
 
 describe('Participating teams (each team its own code: church + activity + number)', () => {
-  test('team activities: codes, max size (race-safe), ownership, cancel frees a place, export', async () => {
+  test('team activities are bought per whole team: one code per purchased team, max size (race-safe), ownership, export', async () => {
     const d = await M.District.create({ name: 'شرق الفرق', code: 'Q' });
     const ch = await M.Church.create({ name: 'كنيسة مارمينا – فلمنج', district: d._id, code: '07' });
     const cat = await M.ActivityCategory.findOne({ name: 'رياضة' });
@@ -509,25 +509,39 @@ describe('Participating teams (each team its own code: church + activity + numbe
     fd.append('participation', 'team'); fd.append('squadMin', '2'); fd.append('squadMax', '3');
     const act = must(await ctx.admin.req('POST', '/api/admin/activities', fd), 'activity');
     assert.equal(act.participation, 'team');
-    const div = must(await ctx.admin.post('/api/admin/teams', { activity: act._id, name: 'بنين', price: 10, capacity: 100, genderRule: 'male' }), 'team');
+    // price 500 = one whole team; capacity 3 = three teams in this division
+    const div = must(await ctx.admin.post('/api/admin/teams', { activity: act._id, name: 'بنين', price: 500, capacity: 3, genderRule: 'male' }), 'team');
+    assert.equal((await ctx.admin.post('/api/admin/teams', { activity: act._id, name: 'مختلط', price: 500, capacity: 3 })).status, 400, 'no mixed teams');
 
-    const join = async (name) => {
+    const join = async (name, gender = 'male', grade = 1) => {
       const c = new Client(ctx.base);
-      must(await c.post('/api/auth/register', { fullName: name, phone: nextPhone(), gender: 'male', district: String(d._id), church: String(ch._id), grade: 1, password: 'Servant123', confirmPassword: 'Servant123' }), 'sign-up');
+      must(await c.post('/api/auth/register', { fullName: name, phone: nextPhone(), gender, district: String(d._id), church: String(ch._id), grade, password: 'Servant123', confirmPassword: 'Servant123' }), 'sign-up');
       return c;
     };
     const s1 = await join('مينا جرجس فهمي');
     const s2 = await join('بيتر عادل نبيل');
-    const o1 = await buyAndConfirm(s1, [[div._id, 8]]);
-    const item1 = (await M.Order.findById(o1)).items[0]._id;
-    const reg = (s, o, i, n, squadId) => { const f = new FormData(); f.append('orderId', String(o)); f.append('itemId', String(i)); f.append('fullName', n); f.append('gender', 'male'); if (squadId) f.append('squadId', String(squadId)); f.append('birthCertificate', PDF(), 'c.pdf'); return s.req('POST', '/api/me/registrations', f); };
 
-    const noSquad = await reg(s1, o1, item1, 'يوسف مينا جرجس');
-    assert.equal(noSquad.data.code, 'SQUAD_REQUIRED');
-    const sq1 = must(await s1.post('/api/me/squads', { orderId: String(o1), itemId: String(item1) }), 'squad 1');
-    assert.equal(sq1.code, 'Q07VB01', 'church code + activity code + team number');
-    const again = must(await s1.post('/api/me/squads', { orderId: String(o1), itemId: String(item1) }), 'reuse empty');
-    assert.equal(again.code, 'Q07VB01', 'an empty team is reused instead of creating gaps');
+    // the cart prices whole teams: 2 teams × 500 = 1000 (not per child)
+    must(await s1.post('/api/me/cart/items', { teamId: String(div._id), quantity: 2 }), 'add 2 teams');
+    const cart = (await s1.get('/api/me/cart')).data;
+    assert.equal(cart.items[0].unit, 'team');
+    assert.equal(cart.total, 1000);
+    await s1.del('/api/me/cart');
+    const o1 = await buyAndConfirm(s1, [[div._id, 2]]);
+    const order1 = await M.Order.findById(o1);
+    assert.equal(order1.total, 1000);
+    assert.equal(order1.items[0].unit, 'team');
+    const item1 = order1.items[0]._id;
+
+    // confirming the payment created one participating team (with its own code) per purchased team
+    const mine = await M.Squad.find({ orderItem: item1 }).sort({ number: 1 }).lean();
+    assert.deepEqual(mine.map((q) => q.code), ['Q07VB01', 'Q07VB02']);
+    assert.equal((await M.Team.findById(div._id)).registeredCount, 2, 'capacity counts teams');
+    assert.equal((await s1.post('/api/me/squads', { orderId: String(o1), itemId: String(item1) })).data.code, 'NO_TEAMS_LEFT', 'no extra teams beyond the purchase');
+    const [sq1, sq2] = mine;
+
+    const reg = (s, o, i, n, squadId) => { const f = new FormData(); f.append('orderId', String(o)); f.append('itemId', String(i)); f.append('fullName', n); if (squadId) f.append('squadId', String(squadId)); f.append('birthCertificate', PDF(), 'c.pdf'); return s.req('POST', '/api/me/registrations', f); };
+    assert.equal((await reg(s1, o1, item1, 'يوسف مينا جرجس')).data.code, 'SQUAD_REQUIRED');
 
     // race: 5 children at once for a team of max 3 → exactly 3 join
     const names = ['أندرو سامي لبيب', 'بولس سامي لبيب', 'توماس سامي لبيب', 'جون سامي لبيب', 'ديفيد سامي لبيب'];
@@ -535,34 +549,88 @@ describe('Participating teams (each team its own code: church + activity + numbe
     assert.equal(results.filter((r) => r.status === 201).length, 3);
     assert.ok(results.filter((r) => r.status !== 201).every((r) => r.data.code === 'SQUAD_FULL'));
     assert.equal((await M.Squad.findById(sq1._id)).memberCount, 3);
-    assert.equal((await M.Order.findById(o1)).items[0].registeredCount, 3, 'rejected joins gave the purchased places back');
-
-    const sq2 = must(await s1.post('/api/me/squads', { orderId: String(o1), itemId: String(item1) }), 'squad 2');
-    assert.equal(sq2.code, 'Q07VB02');
     assert.equal((await reg(s1, o1, item1, 'كيرلس مينا فوزي', sq2._id)).status, 201);
+    assert.equal((await M.Order.findById(o1)).items[0].registeredCount, 2, 'children do not use up purchased teams');
 
     // another servant of the same church continues the numbering, and cannot use s1's team
-    const o2 = await buyAndConfirm(s2, [[div._id, 2]]);
+    const o2 = await buyAndConfirm(s2, [[div._id, 1]]);
     const item2 = (await M.Order.findById(o2)).items[0]._id;
     assert.equal((await reg(s2, o2, item2, 'فادي رامي سعد', sq2._id)).status, 404);
-    const sq3 = must(await s2.post('/api/me/squads', { orderId: String(o2), itemId: String(item2) }), 'squad 3');
+    const sq3 = await M.Squad.findOne({ orderItem: item2 }).lean();
     assert.equal(sq3.code, 'Q07VB03');
+    // the division now holds 3 of 3 teams → sold out
+    assert.equal((await s2.post('/api/me/cart/items', { teamId: String(div._id), quantity: 1 })).status, 409);
 
-    // cancelling a member frees a place in that team
+    // boys and girls are separate: a female servant does not see or buy the boys' division
+    const girl = await join('مارينا عادل نبيل', 'female', 2);
+    const seen = (await girl.get(`/api/public/activities/${act._id}`)).data;
+    assert.ok(!seen.teams || !seen.teams.length || seen.teams.every((t) => t.genderRule === 'female'));
+    assert.equal((await girl.post('/api/me/cart/items', { teamId: String(div._id), quantity: 1 })).status, 409);
+
+    // cancelling a member frees a place in that team (the paid team itself stays)
     const r1 = await M.ChildRegistration.findOne({ squad: sq1._id });
     assert.equal((await s1.del(`/api/me/registrations/${r1._id}`)).status, 200);
     assert.equal((await M.Squad.findById(sq1._id)).memberCount, 2);
+    assert.equal((await M.Team.findById(div._id)).registeredCount, 3);
     assert.equal((await reg(s1, o1, item1, 'مكاريوس سامي لبيب', sq1._id)).status, 201);
 
     const slots = (await s1.get('/api/me/registration/eligible')).data.filter((x) => String(x.orderId) === String(o1));
+    assert.equal(slots[0].unit, 'team');
     assert.deepEqual(slots[0].squads.map((q) => [q.code, q.memberCount]), [['Q07VB01', 3], ['Q07VB02', 1]]);
     const list = (await ctx.admin.get('/api/admin/squads?q=Q07VB')).data;
     assert.equal(list.total, 3);
-    assert.equal(list.items[0].members.length, 3);
     const regsAdmin = (await ctx.admin.get('/api/admin/registrations?q=Q07VB02')).data;
     assert.equal(regsAdmin.total, 1);
     const csv = await (await ctx.admin.get('/api/admin/export/squads?format=csv', { raw: true })).text();
     assert.match(csv, /Q07VB01/);
+
+    // cancelling s2's paid order (its team is empty) removes the team and frees the place
+    assert.equal((await ctx.admin.post(`/api/admin/orders/${o2}/cancel`, { reason: 'إلغاء تجريبي' })).status, 200);
+    assert.equal(await M.Squad.countDocuments({ orderItem: item2 }), 0);
+    assert.equal((await M.Team.findById(div._id)).registeredCount, 2);
+  });
+});
+
+describe('Sign-in, phone, names and servant codes', () => {
+  test('e-mail login, +20 phone, exactly three names, code = sector + church + year + M/F + number', async () => {
+    const d = await M.District.create({ name: 'غرب الإسكندرية', code: 'W' });
+    const ch = await M.Church.create({ name: 'كنيسة مارجرجس', district: d._id, code: '03' });
+    const base = { district: String(d._id), church: String(ch._id), password: 'Servant123', confirmPassword: 'Servant123' };
+    const c = new Client(ctx.base);
+    // two or four names are refused; the phone is typed after +20
+    const two = await c.post('/api/auth/register', { ...base, fullName: 'مينا جرجس', email: 'two@test.example', phone: '1011112222', gender: 'male', grade: 3 });
+    assert.equal(two.status, 400); assert.ok(two.data.details.fullName);
+    const four = await c.post('/api/auth/register', { ...base, fullName: 'مينا جرجس فهمي لبيب', email: 'four@test.example', phone: '1011112222', gender: 'male', grade: 3 });
+    assert.equal(four.status, 400); assert.ok(four.data.details.fullName);
+    const noMail = await c.post('/api/auth/register', { ...base, fullName: 'مينا جرجس فهمي', email: 'not-an-email', phone: '1011112222', gender: 'male', grade: 3 });
+    assert.ok(noMail.data.details.email);
+    const ok = await c.post('/api/auth/register', { ...base, fullName: 'مينا جرجس عبد المسيح', email: 'Mina.G@Test.Example', phone: '+20 101 111 2222', gender: 'male', grade: 3 });
+    assert.equal(ok.status, 201, JSON.stringify(ok.data));
+    assert.equal(ok.data.servantCode, 'W03-3M-01', 'sector W + church 03 + 3rd year + male + 01');
+    const u = await M.User.findOne({ email: 'mina.g@test.example' }).lean();
+    assert.equal(u.phone, '01011112222', 'stored as a national number');
+    const girl = await new Client(ctx.base).post('/api/auth/register', { ...base, fullName: 'مريم عادل نبيل', email: 'mariam@test.example', phone: '1022223333', gender: 'female', grade: 3 });
+    assert.equal(girl.data.servantCode, 'W03-3F-01');
+    // same e-mail cannot be used twice
+    assert.equal((await new Client(ctx.base).post('/api/auth/register', { ...base, fullName: 'بيتر عادل نبيل', email: 'mariam@test.example', phone: '1033334444', gender: 'male', grade: 1 })).data.code, 'EMAIL_TAKEN');
+
+    // servants sign in with e-mail + password; the phone no longer works for them
+    assert.equal((await new Client(ctx.base).post('/api/auth/login', { identifier: 'MINA.G@test.example', password: 'Servant123' })).status, 200);
+    assert.equal((await new Client(ctx.base).post('/api/auth/login', { identifier: '01011112222', password: 'Servant123' })).status, 401);
+
+    // a servant from before e-mail sign-in can still enter with the phone, but must add an e-mail first
+    await M.User.create({ fullName: 'جرجس سمير لبيب', phone: '01044445555', role: 'servant', gender: 'male', grade: 2, district: d._id, church: ch._id, passwordHash: await require('bcryptjs').hash('Servant123', 4) });
+    const old = new Client(ctx.base);
+    assert.equal((await old.post('/api/auth/login', { identifier: '01044445555', password: 'Servant123' })).status, 200);
+    assert.equal((await old.get('/api/auth/me')).data.user.emailRequired, true);
+    assert.equal((await old.get('/api/me/orders')).data.code, 'EMAIL_REQUIRED');
+    assert.equal((await old.patch('/api/auth/me', { email: 'girgis@test.example' })).status, 200);
+    assert.equal((await old.get('/api/me/orders')).status, 200);
+
+    // old-format codes move to the new format
+    await M.User.updateOne({ email: 'girgis@test.example' }, { $set: { servantCode: 'W03-007' } });
+    await require('../src/services/codes').recodeServants();
+    assert.match((await M.User.findOne({ email: 'girgis@test.example' }).lean()).servantCode, /^W03-2M-\d{2}$/);
   });
 });
 

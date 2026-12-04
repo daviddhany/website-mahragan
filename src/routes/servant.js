@@ -101,7 +101,7 @@ router.get('/orders', asyncHandler(async (req, res) => {
     purchased: o.items.reduce((s, i) => s + i.quantity, 0),
     registered: o.items.reduce((s, i) => s + i.registeredCount, 0),
     rejectionReason: pm.get(String(o._id)) ? pm.get(String(o._id)).rejectionReason : '',
-    items: o.items.map((i) => ({ activityName: i.activityName, teamName: i.teamName, quantity: i.quantity }))
+    items: o.items.map((i) => ({ activityName: i.activityName, teamName: i.teamName, quantity: i.quantity, unit: i.unit || 'child' }))
   })));
 }));
 
@@ -150,7 +150,12 @@ router.post('/orders/:id/payment-proof', limits.upload, upload.single('proof'), 
 /** Purchased items with their eligibility (paid orders unlock everything they contain). */
 router.get('/registration/eligible', asyncHandler(async (req, res) => {
   const settings = await getSettings();
-  const orders = await Order.find({ servant: req.user._id, status: 'active' }).sort({ createdAt: -1 }).lean();
+  let orders = await Order.find({ servant: req.user._id, status: 'active' }).sort({ createdAt: -1 }).lean();
+  // paid whole teams that don't exist yet (e.g. the division was full at confirmation) are created now
+  const pendingTeams = orders.filter((o) => o.paymentStatus === 'confirmed' && o.items.some((i) => i.unit === 'team' && i.remaining > 0));
+  let made = 0;
+  for (const o of pendingTeams) made += await squadsSvc.materializeSquads(o, req.user).catch(() => 0);
+  if (made) orders = await Order.find({ servant: req.user._id, status: 'active' }).sort({ createdAt: -1 }).lean();
   const teamIds = orders.flatMap((o) => o.items.map((i) => i.team));
   const [teams, activities] = await Promise.all([
     Team.find({ _id: { $in: teamIds } }).lean(),
@@ -181,15 +186,19 @@ router.get('/registration/eligible', asyncHandler(async (req, res) => {
         activityId: item.activity, activityName: item.activityName, teamName: item.teamName,
         participantCode: activityServantCode(req.user.servantCode, codes.get(String(item.activity))),
         quantity: item.quantity, registered: item.registeredCount, remaining: item.remaining,
-        genderRule: team ? team.genderRule : 'any',
+        unit: item.unit || 'child', // team → quantity = whole teams bought; children join those teams
+        genderRule: team ? team.genderRule : req.user.gender,
         requiresBirthCertificate: activity ? requiresBirthCertificate(activity, activity.category) : false,
         childFields: activity ? activity.childFields : [],
         registrationDeadline: activity ? activity.registrationDeadline : null,
         teamFull: !!(cap && cap.capacityMode === 'limited' && team.registeredCount >= team.capacity),
         participation: activity ? activity.participation || 'individual' : 'individual',
         squadSize: activity ? activity.squadSize || { min: 1, max: 10 } : null,
-        squads: activity && activity.participation === 'team'
-          ? mySquads.filter((s) => String(s.activity) === String(item.activity) && String(s.team) === String(item.team))
+        squads: item.unit === 'team'
+          ? mySquads.filter((s) => String(s.orderItem || '') === String(item._id))
+            .map((s) => ({ _id: s._id, code: s.code, number: s.number, memberCount: s.memberCount, members: membersBySquad.get(String(s._id)) || [] }))
+          : activity && activity.participation === 'team'
+          ? mySquads.filter((s) => !s.orderItem && String(s.activity) === String(item.activity) && String(s.team) === String(item.team))
             .map((s) => ({ _id: s._id, code: s.code, number: s.number, memberCount: s.memberCount, members: membersBySquad.get(String(s._id)) || [] }))
           : [],
         eligible: !block, blockedReason: block
@@ -249,7 +258,14 @@ router.post('/squads', asyncHandler(async (req, res) => {
   const [team, activity] = await Promise.all([Team.findById(item.team).lean(), Activity.findById(item.activity).populate('category').lean()]);
   const block = regs.registrationBlock({ order, item, team, activity }, settings);
   if (block) throw httpError(409, block, 'NOT_ELIGIBLE');
-  if (activity.participation !== 'team') throw httpError(400, 'هذا النشاط فردي ولا يحتاج إلى فرق');
+  if (activity.participation !== 'team' && item.unit !== 'team') throw httpError(400, 'هذا النشاط فردي ولا يحتاج إلى فرق');
+  if (item.unit === 'team') {
+    // whole-team purchase: the teams are the ones that were bought — no extra teams
+    const made = await squadsSvc.materializeSquads(order.toObject(), req.user);
+    if (!made) throw httpError(409, 'تم إنشاء كل الفرق المشتراة في هذا الطلب. لفريق إضافي اشترِ فريقاً آخر من الأنشطة.', 'NO_TEAMS_LEFT');
+    const last = await Squad.findOne({ orderItem: item._id }).sort({ number: -1 }).lean();
+    return res.status(201).json({ _id: last._id, code: last.code, number: last.number, memberCount: 0 });
+  }
   // a new team only makes sense if every existing team of this division already has members
   const empty = await Squad.findOne({ servant: req.user._id, activity: activity._id, team: team._id, memberCount: 0 }).lean();
   if (empty) return res.status(200).json({ _id: empty._id, code: empty.code, number: empty.number, memberCount: 0, reused: true });
@@ -258,7 +274,7 @@ router.post('/squads', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/squads/:id', asyncHandler(async (req, res) => {
-  const r = await Squad.deleteOne({ _id: v.objectId(req.params.id), servant: req.user._id, memberCount: 0 });
+  const r = await Squad.deleteOne({ _id: v.objectId(req.params.id), servant: req.user._id, memberCount: 0, orderItem: null });
   if (!r.deletedCount) throw httpError(409, 'لا يمكن حذف فريق به أعضاء');
   res.json({ ok: true });
 }));
@@ -282,8 +298,12 @@ router.get('/overview', asyncHandler(async (req, res) => {
     Child.countDocuments({ servant: req.user._id }),
     Cart.findOne({ servant: req.user._id }).lean()
   ]);
-  const purchased = orders.filter((o) => o.paymentStatus === 'confirmed').reduce((s, o) => s + o.items.reduce((a, i) => a + i.quantity, 0), 0);
-  const registered = orders.reduce((s, o) => s + o.items.reduce((a, i) => a + i.registeredCount, 0), 0);
+  // places for children: per-child units, plus (max team size × teams) for whole-team purchases
+  const actMax = new Map((await Activity.find({ _id: { $in: orders.flatMap((o) => o.items.filter((i) => i.unit === 'team').map((i) => i.activity)) } }).select('squadSize').lean())
+    .map((a) => [String(a._id), (a.squadSize && a.squadSize.max) || 10]));
+  const places = (i) => (i.unit === 'team' ? i.quantity * (actMax.get(String(i.activity)) || 10) : i.quantity);
+  const purchased = orders.filter((o) => o.paymentStatus === 'confirmed').reduce((s, o) => s + o.items.reduce((a, i) => a + places(i), 0), 0);
+  const registered = await ChildRegistration.countDocuments({ servant: req.user._id, status: 'registered' });
   const actIds = [...new Set(orders.flatMap((o) => o.items.map((i) => String(i.activity))))];
   const acts = await Activity.find({ _id: { $in: actIds } }).select('name code').lean();
   const paidActs = new Set(orders.filter((o) => o.paymentStatus === 'confirmed').flatMap((o) => o.items.map((i) => String(i.activity))));

@@ -46,6 +46,8 @@ function accountGate(req, res, next) {
   if (GATE_ALLOW.some((rx) => rx.test(path))) return next();
   if (req.user.mustChangePassword) return next(httpError(403, 'يجب تغيير كلمة المرور المؤقتة أولاً', 'PASSWORD_CHANGE_REQUIRED'));
   if (req.mfaRequired) return next(httpError(403, 'يجب تفعيل التحقق بخطوتين لحسابات الإدارة', 'MFA_SETUP_REQUIRED'));
+  // servants from before e-mail sign-in: must add an e-mail (PATCH /api/auth/me is allowed above)
+  if (req.user.role === 'servant' && !req.user.email) return next(httpError(403, 'أضف بريدك الإلكتروني للمتابعة: الدخول أصبح بالبريد الإلكتروني', 'EMAIL_REQUIRED'));
   next();
 }
 

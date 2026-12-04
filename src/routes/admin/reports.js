@@ -9,6 +9,7 @@ const { requirePerm } = require('../../middleware/auth');
 const { describe } = require('../../services/capacity');
 const { audit } = require('../../services/core');
 const { activityServantCode } = require('../../services/codes');
+const v = require('../../utils/validate');
 
 const router = express.Router();
 
@@ -115,9 +116,9 @@ const fmtDate = (d) => (d ? new Date(d).toLocaleString('ar-EG-u-nu-latn', { time
 const DATASETS = {
   servants: {
     title: 'الخدام',
-    columns: ['كود الخادم', 'الاسم', 'الموبايل', 'النوع', 'الصف الذي يخدمه', 'المنطقة', 'الكنيسة', 'الحالة', 'تاريخ التسجيل'],
+    columns: ['كود الخادم', 'الاسم', 'البريد الإلكتروني', 'الموبايل', 'النوع', 'الصف الذي يخدمه', 'المنطقة', 'الكنيسة', 'الحالة', 'تاريخ التسجيل'],
     rows: async () => (await User.find({ role: 'servant' }).populate('district', 'name').populate('church', 'name').sort({ servantCode: 1 }).lean())
-      .map((u) => [u.servantCode || '', u.fullName, u.phone, GENDER[u.gender] || '', GRADES[u.grade] || '', u.district ? u.district.name : '', u.church ? u.church.name : '', ({ active: 'نشط', suspended: 'موقوف', deactivated: 'معطّل' }[u.status] || u.status), fmtDate(u.createdAt)])
+      .map((u) => [u.servantCode || '', u.fullName, u.email || '', v.intlPhone(u.phone), GENDER[u.gender] || '', GRADES[u.grade] || '', u.district ? u.district.name : '', u.church ? u.church.name : '', ({ active: 'نشط', suspended: 'موقوف', deactivated: 'معطّل' }[u.status] || u.status), fmtDate(u.createdAt)])
   },
   orders: {
     title: 'الطلبات',

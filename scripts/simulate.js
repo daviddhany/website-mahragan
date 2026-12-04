@@ -177,7 +177,11 @@ const DISTRICTS = [['شرق الإسكندرية', 'E'], ['غرب الإسكند
     fd.append('purchaseDeadline', future(30)); fd.append('registrationDeadline', future(45)); fd.append('sortOrder', String(i));
     if (grade) fd.append('childFields', JSON.stringify([{ key: 'grade', label: 'الصف الدراسي', type: 'select', required: true, options: ['أولى إعدادي', 'ثانية إعدادي', 'ثالثة إعدادي'] }]));
     const act = must(await admin.req('POST', '/api/admin/activities', fd), 'activity');
-    for (const [j, [tname, price, cap, rule]] of tlist.entries()) {
+    // boys and girls are always separate: a mixed entry becomes a boys' team and a girls' team
+    const split = tlist.flatMap(([tname, price, cap, rule]) => (rule === 'any'
+      ? [[`${tname} – بنين`, price, cap === null ? null : Math.ceil(cap / 2), 'male'], [`${tname} – بنات`, price, cap === null ? null : Math.ceil(cap / 2), 'female']]
+      : [[tname, price, cap, rule]]));
+    for (const [j, [tname, price, cap, rule]] of split.entries()) {
       const t = must(await admin.post('/api/admin/teams', { activity: act._id, name: tname, price, capacityMode: cap === null ? 'unlimited' : 'limited', capacity: cap ?? 0, genderRule: rule, sortOrder: j }), 'team');
       teams.push({ _id: t._id, activity: act._id, activityName: name, code, name: tname, price, cap, rule, sports: catName === 'رياضة', grade: !!grade });
     }
@@ -203,14 +207,16 @@ const DISTRICTS = [['شرق الإسكندرية', 'E'], ['غرب الإسكند
   const servants = [];
   await pool(plan, 6, async (p) => {
     const c = new Client(base);
-    const fullName = `${name3(p.gender)}${chance(0.5) ? ` ${pick(FATHER)}` : ''}`;
-    const r = await c.post('/api/auth/register', { fullName, phone: nextPhone(), gender: p.gender, grade: p.grade, district: String(p.church.district), church: String(p.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
+    const fullName = name3(p.gender); // exactly three names
+    const ph = nextPhone();
+    const r = await c.post('/api/auth/register', { fullName, email: `sv${ph}@sim.example`, phone: ph, gender: p.gender, grade: p.grade, district: String(p.church.district), church: String(p.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
     if (r.status === 409 && r.data.code === 'CHURCH_FULL') { stats.signupRejectedChurchFull++; return; }
     must(r, 'servant sign-up');
     servants.push({ c, gender: p.gender, code: r.data.servantCode, church: p.church, children: [], orders: [] });
   });
   for (const o of overflow) {
-    const r = await new Client(base).post('/api/auth/register', { fullName: name3(o.gender), phone: nextPhone(), gender: o.gender, grade: o.grade, district: String(o.church.district), church: String(o.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
+    const ph = nextPhone();
+    const r = await new Client(base).post('/api/auth/register', { fullName: name3(o.gender), email: `sv${ph}@sim.example`, phone: ph, gender: o.gender, grade: o.grade, district: String(o.church.district), church: String(o.church.church), password: 'Servant123', confirmPassword: 'Servant123' });
     if (r.status === 409 && r.data.code === 'CHURCH_FULL') stats.signupRejectedChurchFull++;
     else throw new Error(`over-limit sign-up was NOT rejected (${r.status})`);
   }
@@ -326,7 +332,7 @@ const DISTRICTS = [['شرق الإسكندرية', 'E'], ['غرب الإسكند
     }
     const { o, item, t } = slot;
     const sv = o.sv;
-    const gender = t.rule === 'any' ? (chance(0.5) ? 'male' : 'female') : t.rule;
+    const gender = t.rule; // the division (= the servant's gender) decides
     const fd = new FormData();
     fd.append('orderId', String(o.orderId)); fd.append('itemId', String(item._id));
     const reusable = sv.children.filter((c) => c.gender === gender && !c.activities.has(String(t.activity)));
@@ -394,7 +400,7 @@ const DISTRICTS = [['شرق الإسكندرية', 'E'], ['غرب الإسكند
   check('No child registered twice in the same activity', pairs.size === dbRegs.length);
   const sportsTeamIds = new Set(teams.filter((t) => t.sports).map((t) => String(t._id)));
   check('Every sports registration has a birth certificate', dbRegs.filter((r) => sportsTeamIds.has(String(r.team))).every((r) => r.birthCertificate && r.birthCertificate.key));
-  check('Gender rules respected', dbRegs.every((r) => { const t = dbTeams.find((x) => String(x._id) === String(r.team)); return t.genderRule === 'any' || t.genderRule === r.gender; }));
+  check('Gender rules respected', dbRegs.every((r) => { const t = dbTeams.find((x) => String(x._id) === String(r.team)); return t.genderRule === r.gender; }));
   const perYear = settingsDoc.servantsPerGrade ?? 1;
   const perChurch = new Map();
   const perChurchYear = new Map();

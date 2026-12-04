@@ -9,6 +9,11 @@ const { seatStatus } = require('../services/churchSeats');
 
 const router = express.Router();
 
+/** Signed-in servants see only their own gender's teams (boys for a خادم, girls for a خادمة). */
+function viewerGender(req) {
+  return req.user && req.user.role === 'servant' && req.user.gender ? req.user.gender : null;
+}
+
 router.get('/settings', asyncHandler(async (req, res) => {
   const s = await getSettings();
   res.json({
@@ -39,7 +44,7 @@ router.get('/categories', asyncHandler(async (req, res) => {
     .select('name description color icon requiresBirthCertificate').lean());
 }));
 
-async function loadActivities(filter) {
+async function loadActivities(filter, viewerGender) {
   const activities = await Activity.find(filter).populate('category').sort({ sortOrder: 1, createdAt: -1 }).lean();
   const teams = await Team.find({ activity: { $in: activities.map((a) => a._id) }, isActive: true }).sort({ sortOrder: 1, price: 1 }).lean();
   const byAct = new Map();
@@ -51,7 +56,8 @@ async function loadActivities(filter) {
   const settings = await getSettings();
   return activities
     .filter((a) => a.category && a.category.isActive)
-    .map((a) => presentActivity(a, byAct.get(String(a._id)) || [], settings));
+    .map((a) => presentActivity(a, byAct.get(String(a._id)) || [], settings, viewerGender))
+    .filter((a) => !viewerGender || a.teams.length); // nothing of the other gender is offered
 }
 
 router.get('/activities', asyncHandler(async (req, res) => {
@@ -60,14 +66,14 @@ router.get('/activities', asyncHandler(async (req, res) => {
   if (cat) filter.category = cat;
   const q = v.str(req.query.q, { max: 60 });
   if (q) filter.$or = [{ name: new RegExp(escapeRegex(q), 'i') }, { summary: new RegExp(escapeRegex(q), 'i') }];
-  let list = await loadActivities(filter);
+  let list = await loadActivities(filter, viewerGender(req));
   if (req.query.available === '1') list = list.filter((a) => a.availableTeams > 0);
   res.json(list.map((a) => ({ ...a, description: undefined, childFields: undefined })));
 }));
 
 router.get('/activities/:id', asyncHandler(async (req, res) => {
   const id = v.objectId(req.params.id, 'النشاط');
-  const [activity] = await loadActivities({ _id: id, isActive: true });
+  const [activity] = await loadActivities({ _id: id, isActive: true }, viewerGender(req));
   if (!activity) throw httpError(404, 'النشاط غير موجود');
   res.json(activity);
 }));

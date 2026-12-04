@@ -47,7 +47,8 @@ const activitySchema = new Schema(
     // inherit → follow category.requiresBirthCertificate
     birthCertificate: { type: String, enum: ['inherit', 'required', 'not_required'], default: 'inherit' },
     childFields: [childFieldSchema],
-    // individual → each child competes alone; team → children are grouped into participating teams (Squad)
+    // individual → each child competes alone (price & capacity per child);
+    // team → servants buy WHOLE teams (price & capacity per team), children are then added to those teams (Squad)
     participation: { type: String, enum: ['individual', 'team'], default: 'individual' },
     squadSize: {
       min: { type: Number, default: 1, min: 1, max: 100 },
@@ -77,7 +78,8 @@ const teamSchema = new Schema(
     capacity: { type: Number, default: 20, min: 0 },
     registeredCount: { type: Number, default: 0, min: 0 },
     heldCount: { type: Number, default: 0, min: 0 },
-    genderRule: { type: String, enum: ['any', 'male', 'female'], default: 'any' },
+    // every division is for boys OR girls — there are no mixed teams (old 'any' teams are split at startup)
+    genderRule: { type: String, enum: ['male', 'female'], required: true },
     purchaseOpen: { type: Boolean, default: true },
     registrationOpen: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },

@@ -1,7 +1,7 @@
 'use strict';
 const { describe } = require('./capacity');
 
-const GENDER_LABEL = { any: 'الجميع', male: 'بنين', female: 'بنات' };
+const GENDER_LABEL = { male: 'بنين', female: 'بنات' };
 
 function isPast(d) {
   return d && new Date(d).getTime() < Date.now();
@@ -20,8 +20,9 @@ function purchaseBlock(team, activity, settings, servantGender) {
   if (!team || !team.isActive) return 'الفريق غير متاح';
   if (!team.purchaseOpen) return 'الشراء مغلق لهذا الفريق';
   if (isPast(activity.purchaseDeadline)) return 'انتهى موعد الشراء لهذا النشاط';
-  if (settings.enforceServantGender && servantGender && team.genderRule !== 'any' && team.genderRule !== servantGender) {
-    return `هذا الفريق مخصص لـ${GENDER_LABEL[team.genderRule]}`;
+  // boys and girls are always separate: a male servant buys only boys' teams and a female servant only girls'
+  if (servantGender && team.genderRule !== servantGender) {
+    return `هذا الفريق مخصص لـ${GENDER_LABEL[team.genderRule] || 'نوع آخر'} — ${servantGender === 'male' ? 'الخادم يشتري فرق البنين فقط' : 'الخادمة تشتري فرق البنات فقط'}`;
   }
   const cap = describe(team);
   if (cap.isFull) return 'الفريق مكتمل العدد';
@@ -29,9 +30,11 @@ function purchaseBlock(team, activity, settings, servantGender) {
 }
 
 /** Shapes an activity + its teams for the marketplace (public-safe fields only). */
-function presentActivity(activity, teams, settings) {
+function presentActivity(activity, teams, settings, viewerGender) {
   const category = activity.category && activity.category.name ? activity.category : null;
-  const presentedTeams = teams.map((t) => {
+  // a signed-in servant only sees the teams of their own gender
+  const visible = viewerGender ? teams.filter((t) => t.genderRule === viewerGender) : teams;
+  const presentedTeams = visible.map((t) => {
     const cap = describe(t);
     return {
       _id: t._id,
@@ -41,8 +44,8 @@ function presentActivity(activity, teams, settings) {
       genderRule: t.genderRule,
       ...cap,
       heldCount: undefined,
-      purchasable: !purchaseBlock(t, activity, settings),
-      purchaseBlockedReason: purchaseBlock(t, activity, settings)
+      purchasable: !purchaseBlock(t, activity, settings, viewerGender),
+      purchaseBlockedReason: purchaseBlock(t, activity, settings, viewerGender)
     };
   });
   const prices = presentedTeams.map((t) => t.price);
@@ -63,6 +66,9 @@ function presentActivity(activity, teams, settings) {
     childFields: activity.childFields || [],
     participation: activity.participation || 'individual',
     squadSize: activity.squadSize || { min: 1, max: 10 },
+    // team activities are sold per whole team (price = one team), individual ones per child
+    priceUnit: activity.participation === 'team' ? 'team' : 'child',
+    genders: [...new Set(teams.map((t) => t.genderRule))],
     minPrice: prices.length ? Math.min(...prices) : null,
     maxPrice: prices.length ? Math.max(...prices) : null,
     teams: presentedTeams,

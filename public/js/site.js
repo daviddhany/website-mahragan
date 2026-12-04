@@ -1,5 +1,5 @@
 // Public site: landing, marketplace, activity details, login, register, help.
-import { html, mount, $, $$, api, icon, getMe, toast, toastError, withLoading, formData, showFieldErrors, empty } from './core.js';
+import { html, mount, $, $$, api, icon, getMe, toast, toastError, withLoading, formData, showFieldErrors, empty, phoneInput } from './core.js';
 import { renderMarket, renderActivity } from './market.js';
 
 const main = $('#main');
@@ -62,9 +62,9 @@ function login(me) {
   if (me) { location.replace(safeNext() || dashboardHref(me)); return; }
   mount(main, html`<div class="auth-wrap"><div class="card auth-card"><div class="card-pad">
     <div style="text-align:center;margin-bottom:22px"><img src="/img/mark.svg" alt="" width="58" height="58" style="margin:0 auto 10px">
-      <h1 style="font-size:1.6rem">أهلاً بعودتك</h1><p class="muted" style="margin:0">ادخل برقم موبايلك وكلمة المرور</p></div>
+      <h1 style="font-size:1.6rem">أهلاً بعودتك</h1><p class="muted" style="margin:0">ادخل ببريدك الإلكتروني وكلمة المرور</p></div>
     <form id="login-form" class="stack" novalidate>
-      <div class="field"><label for="identifier">رقم الموبايل</label><input class="input" id="identifier" name="identifier" dir="ltr" inputmode="tel" autocomplete="username" required placeholder="01xxxxxxxxx"></div>
+      <div class="field"><label for="identifier">البريد الإلكتروني</label><input class="input" id="identifier" name="identifier" type="text" dir="ltr" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="name@gmail.com"></div>
       <div class="field"><label for="password">كلمة المرور</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div>
       <div class="field" id="otp-field" hidden><label for="otp">رمز التحقق (من تطبيق المصادقة)</label><input class="input num" id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" style="letter-spacing:.3em;text-align:center;font-size:1.2rem"></div>
       <div class="panel-note danger" id="login-err" hidden></div>
@@ -102,8 +102,9 @@ async function register(me) {
     <div style="margin-bottom:22px"><span class="eyebrow">${icon('shield')} تفعيل فوري بدون موافقة</span>
       <h1 style="font-size:1.7rem">حساب خادم جديد</h1><p class="muted" style="margin:0">بعد التسجيل تقدر تشتري الأنشطة لمخدوميك مباشرة.</p></div>
     <form id="reg-form" class="form-grid" novalidate>
-      <div class="field span-all"><label for="fullName">الاسم ثلاثي</label><input class="input" id="fullName" name="fullName" autocomplete="name" required placeholder="مثال: مينا جرجس عبد المسيح"><span class="error-text"></span></div>
-      <div class="field"><label for="phone">رقم الموبايل</label><input class="input" id="phone" name="phone" dir="ltr" inputmode="tel" autocomplete="tel" required placeholder="01xxxxxxxxx"><span class="hint">سيكون هو اسم المستخدم للدخول</span><span class="error-text"></span></div>
+      <div class="field span-all"><label for="fullName">الاسم ثلاثي</label><input class="input" id="fullName" name="fullName" autocomplete="name" required placeholder="مثال: مينا جرجس عبد المسيح"><span class="hint">ثلاثة أسماء فقط: اسمك واسم الأب واسم الجد</span><span class="error-text"></span></div>
+      <div class="field"><label for="email">البريد الإلكتروني</label><input class="input" id="email" name="email" type="email" dir="ltr" autocomplete="email" autocapitalize="off" spellcheck="false" required placeholder="name@gmail.com"><span class="hint">ستدخل به على حسابك</span><span class="error-text"></span></div>
+      <div class="field"><label for="phone">رقم الموبايل</label>${phoneInput({ required: true })}<span class="hint">اكتب الرقم بعد <bdi dir="ltr">+20</bdi> بدون الصفر الأول (مثال: <bdi dir="ltr">1012345678</bdi>)</span><span class="error-text"></span></div>
       <div class="field"><span class="label">النوع</span>
         <div class="segmented" role="radiogroup"><label><input type="radio" name="gender" value="male"><span>خادم</span></label><label><input type="radio" name="gender" value="female"><span>خادمة</span></label></div>
         <input type="hidden" name="gender_ph"><span class="error-text" data-for="gender"></span></div>

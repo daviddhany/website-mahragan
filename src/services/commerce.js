@@ -1,5 +1,5 @@
 'use strict';
-const { Cart, Order, Payment, Team, Activity, ChildRegistration } = require('../models');
+const { Cart, Order, Payment, Team, Activity, ChildRegistration, Squad } = require('../models');
 const { getSettings, phaseAllows, nextOrderNumber, audit, realtime } = require('./core');
 const { purchaseBlock } = require('./catalog');
 const capacity = require('./capacity');
@@ -47,6 +47,9 @@ async function priceCart(cart, servant) {
         }
         : null,
       quantity: i.quantity,
+      // team activities: quantity = number of whole teams and the price is per team
+      unit: activity && activity.participation === 'team' ? 'team' : 'child',
+      squadMax: activity && activity.participation === 'team' ? ((activity.squadSize && activity.squadSize.max) || 10) : null,
       unitPrice,
       subtotal,
       available: !block,
@@ -114,7 +117,8 @@ async function checkout(req, checkoutKey) {
       items.push({
         activity: activity._id, team: team._id, activityName: activity.name, teamName: team.name,
         categoryName: activity.category ? activity.category.name : '',
-        quantity: qty, unitPrice: team.price, subtotal: team.price * qty, registeredCount: 0, remaining: qty, heldSeats: 0
+        quantity: qty, unitPrice: team.price, subtotal: team.price * qty, registeredCount: 0, remaining: qty, heldSeats: 0,
+        unit: activity.participation === 'team' ? 'team' : 'child'
       });
     }
 
@@ -178,6 +182,7 @@ async function cancelOrder(req, order, reason, { byStaff }) {
   }
   const regs = await ChildRegistration.countDocuments({ order: order._id, status: 'registered' });
   if (regs > 0) throw httpError(409, 'لا يمكن إلغاء طلب له مخدومين مسجلين. ألغِ التسجيلات أولاً.');
+  if (await Squad.exists({ order: order._id, memberCount: { $gt: 0 } })) throw httpError(409, 'لا يمكن إلغاء طلب في فرقه أعضاء. ألغِ التسجيلات أولاً.');
 
   const updated = await Order.findOneAndUpdate(
     { _id: order._id, status: 'active' },
@@ -187,6 +192,11 @@ async function cancelOrder(req, order, reason, { byStaff }) {
   if (!updated) throw httpError(409, 'الطلب ملغي بالفعل');
   for (const item of updated.items) {
     if (item.heldSeats > 0) await capacity.releaseSeats(item.team, item.heldSeats);
+  }
+  // purchased whole teams that were already created (empty): remove them and free their places
+  for (const s of await Squad.find({ order: order._id, memberCount: 0 }).lean()) {
+    const r = await Squad.deleteOne({ _id: s._id, memberCount: 0 });
+    if (r.deletedCount) await capacity.releaseRegisteredSeat(s.team, false);
   }
   await Order.updateOne({ _id: order._id }, { $set: { 'items.$[].heldSeats': 0 } });
   await Payment.updateOne({ order: order._id }, { $push: { history: { action: 'cancelled', by: req.user._id, note: reason || '' } } });

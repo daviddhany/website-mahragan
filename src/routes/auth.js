@@ -53,7 +53,7 @@ function startSession(req, user) {
 function me(req) {
   const u = req.user;
   return {
-    _id: u._id, fullName: u.fullName, phone: u.phone, email: u.email || '', gender: u.gender, role: u.role, servantCode: u.servantCode || '', grade: u.grade || null,
+    _id: u._id, fullName: u.fullName, phone: u.phone, phoneIntl: v.intlPhone(u.phone), email: u.email || '', emailRequired: u.role === 'servant' && !u.email, gender: u.gender, role: u.role, servantCode: u.servantCode || '', grade: u.grade || null,
     roleName: req.role ? req.role.name : '', isStaff: !!(req.role && req.role.isStaff),
     permissions: [...req.perms], district: u.district, church: u.church, createdAt: u.createdAt,
     mustChangePassword: !!u.mustChangePassword, mfaEnabled: !!u.mfaEnabled, mfaRequired: !!req.mfaRequired
@@ -65,12 +65,14 @@ router.post('/register', limits.register, asyncHandler(async (req, res) => {
   const b = req.body || {};
   const fullName = v.normalizeName(b.fullName);
   const phone = v.phone(b.phone);
+  const email = v.email(b.email);
   const gender = v.oneOf(b.gender, ['male', 'female'], null);
   const grade = seats.readGrade(b.grade);
   const errors = {};
   if (!grade) errors.grade = 'اختر الصف الدراسي الذي تخدمه';
-  if (!v.isArabicTripleName(fullName)) errors.fullName = 'اكتب الاسم ثلاثياً باللغة العربية';
-  if (!phone) errors.phone = 'رقم موبايل غير صحيح (11 رقم يبدأ بـ 01)';
+  if (!v.isArabicTripleName(fullName)) errors.fullName = 'اكتب الاسم ثلاثياً فقط بالعربية: اسمك واسم الأب واسم الجد';
+  if (!email) errors.email = 'اكتب بريداً إلكترونياً صحيحاً (مثال: name@gmail.com)';
+  if (!phone) errors.phone = 'رقم موبايل مصري غير صحيح: اكتب 10 أرقام بعد كود مصر (مثال: 1012345678)';
   if (!gender) errors.gender = 'اختر النوع';
   const pwErr = passwordProblem(b.password);
   if (pwErr) errors.password = pwErr;
@@ -84,19 +86,24 @@ router.post('/register', limits.register, asyncHandler(async (req, res) => {
   if (!church) errors.church = 'اختر الكنيسة التابعة للمنطقة';
 
   if (Object.keys(errors).length) throw httpError(400, 'راجع البيانات المدخلة', 'VALIDATION', errors);
-  if (await User.exists({ phone })) throw httpError(409, 'رقم الموبايل مسجل من قبل، سجّل الدخول', 'PHONE_TAKEN', { phone: 'رقم الموبايل مسجل من قبل' });
+  if (await User.exists({ email })) throw httpError(409, 'البريد الإلكتروني مسجل من قبل، سجّل الدخول', 'EMAIL_TAKEN', { email: 'البريد الإلكتروني مسجل من قبل' });
+  if (await User.exists({ phone })) throw httpError(409, 'رقم الموبايل مسجل من قبل', 'PHONE_TAKEN', { phone: 'رقم الموبايل مسجل من قبل' });
 
   // per-church limit (male / female) – atomic; released again if account creation fails
   await seats.takeSeat(church._id, gender, grade);
   let user;
   try {
     user = await User.create({
-      fullName, phone, gender, grade, district: district._id, church: church._id, role: 'servant', status: 'active',
+      fullName, phone, email, gender, grade, district: district._id, church: church._id, role: 'servant', status: 'active',
       passwordHash: await bcrypt.hash(b.password, 12)
     });
   } catch (e) {
     await seats.releaseSeat(church._id, gender, grade);
-    if (e.code === 11000) throw httpError(409, 'رقم الموبايل مسجل من قبل، سجّل الدخول', 'PHONE_TAKEN', { phone: 'رقم الموبايل مسجل من قبل' });
+    if (e.code === 11000) {
+      const byEmail = e.keyPattern && e.keyPattern.email;
+      throw httpError(409, byEmail ? 'البريد الإلكتروني مسجل من قبل، سجّل الدخول' : 'رقم الموبايل مسجل من قبل', byEmail ? 'EMAIL_TAKEN' : 'PHONE_TAKEN',
+        byEmail ? { email: 'البريد الإلكتروني مسجل من قبل' } : { phone: 'رقم الموبايل مسجل من قبل' });
+    }
     throw e;
   }
   const servantCode = await assignServantCode(user._id);
@@ -108,9 +115,12 @@ router.post('/register', limits.register, asyncHandler(async (req, res) => {
 router.post('/login', limits.login, asyncHandler(async (req, res) => {
   const identifier = v.str(req.body.identifier, { max: 120 }).toLowerCase();
   const password = typeof req.body.password === 'string' ? req.body.password : '';
-  if (!identifier || !password) throw httpError(400, 'أدخل رقم الموبايل وكلمة المرور');
-  const phone = v.phone(identifier);
-  const user = await User.findOne(phone ? { phone } : { email: identifier }).select('+passwordHash +mfaSecret +mfaLastStep');
+  if (!identifier || !password) throw httpError(400, 'أدخل البريد الإلكتروني وكلمة المرور');
+  // Servants sign in with their e-mail. A phone number is still accepted for staff accounts and for
+  // servants created before e-mail was required (they are then asked to add one: EMAIL_REQUIRED gate).
+  const phone = identifier.includes('@') ? null : v.phone(identifier);
+  let user = await User.findOne(phone ? { phone } : { email: identifier }).select('+passwordHash +mfaSecret +mfaLastStep');
+  if (user && phone && user.role === 'servant' && user.email) user = null; // has an e-mail → must use it
   // constant-ish time: always run bcrypt, even for unknown accounts
   const ok = await bcrypt.compare(password, user ? user.passwordHash : DUMMY_HASH);
   if (user && user.lockUntil && user.lockUntil > new Date()) {
@@ -121,7 +131,7 @@ router.post('/login', limits.login, asyncHandler(async (req, res) => {
     securityEvent('login_failed', req, { identifier: maskIdentifier(identifier), knownAccount: !!user, summary: 'محاولة دخول فاشلة' }, { persist: !!user });
     const locked = await registerFailure(req, user, 'password');
     if (locked) throw httpError(429, `تم إيقاف الدخول مؤقتاً بسبب محاولات كثيرة. حاول بعد ${LOCK_MINUTES} دقيقة.`, 'ACCOUNT_LOCKED');
-    throw httpError(401, 'بيانات الدخول غير صحيحة', 'BAD_CREDENTIALS');
+    throw httpError(401, 'البريد الإلكتروني أو كلمة المرور غير صحيحة', 'BAD_CREDENTIALS');
   }
   if (user.status !== 'active') {
     throw httpError(403, user.status === 'suspended' ? 'تم إيقاف هذا الحساب. تواصل مع إدارة المهرجان.' : 'هذا الحساب غير مفعّل', 'ACCOUNT_DISABLED');
@@ -167,8 +177,20 @@ router.patch('/me', requireAuth, asyncHandler(async (req, res) => {
   const update = {};
   if (b.fullName !== undefined) {
     const n = v.normalizeName(b.fullName);
-    if (!v.isArabicTripleName(n)) throw httpError(400, 'اكتب الاسم ثلاثياً باللغة العربية');
+    if (!v.isArabicTripleName(n)) throw httpError(400, 'اكتب الاسم ثلاثياً فقط بالعربية: اسمك واسم الأب واسم الجد');
     update.fullName = n;
+  }
+  if (b.email !== undefined) {
+    const email = v.email(b.email);
+    if (!email) throw httpError(400, 'اكتب بريداً إلكترونياً صحيحاً');
+    if (await User.exists({ email, _id: { $ne: req.user._id } })) throw httpError(409, 'البريد الإلكتروني مستخدم في حساب آخر');
+    update.email = email;
+  }
+  if (b.phone !== undefined) {
+    const phone = v.phone(b.phone);
+    if (!phone) throw httpError(400, 'رقم موبايل مصري غير صحيح');
+    if (await User.exists({ phone, _id: { $ne: req.user._id } })) throw httpError(409, 'رقم الموبايل مستخدم في حساب آخر');
+    update.phone = phone;
   }
   if (req.user.role === 'servant' && b.church) {
     const church = await Church.findOne({ _id: v.objectId(b.church, 'الكنيسة'), isActive: true }).lean();

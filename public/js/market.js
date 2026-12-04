@@ -57,7 +57,7 @@ export function activityCard(a, link) {
       <p>${a.summary || 'اضغط لعرض التفاصيل والفرق المتاحة'}</p>
       ${a.requiresBirthCertificate ? html`<span class="tiny muted">${icon('file')} يتطلب شهادة ميلاد</span>` : ''}
       <div class="activity-meta">
-        <div><div class="tiny muted">يبدأ من</div><div class="price">${a.minPrice === null ? '—' : money(a.minPrice)}</div></div>
+        <div><div class="tiny muted">يبدأ من</div><div class="price">${a.minPrice === null ? '—' : money(a.minPrice)}</div><div class="tiny muted">${a.priceUnit === 'team' ? 'للفريق كاملاً' : 'للمخدوم'}</div></div>
         <div style="text-align:end">${deadline(a.purchaseDeadline, 'الشراء حتى')}</div>
       </div>
     </div></a>`;
@@ -94,10 +94,11 @@ export async function renderActivity(root, id, { mode, onAdd, backHref }) {
       <div class="sticky">
         <div class="card buy-box">
           <div class="row-between"><h3 style="margin:0">اختر الفريق</h3><span class="tiny muted">${a.teams.length} فرق</span></div>
-          ${a.teams.length ? html`<div class="team-list" role="radiogroup" aria-label="الفرق">${a.teams.map((t) => teamOption(t, firstAvail && t._id === firstAvail._id))}</div>`
+          ${a.priceUnit === 'team' ? html`<div class="panel-note small">${icon('users')}<span>هنا تشتري <b>الفريق كاملاً</b> (حتى ${a.squadSize?.max || 10} أعضاء). لو محتاج 5 فرق اشترِ 5 — كل فريق يأخذ كوداً خاصاً بعد تأكيد الدفع.</span></div>` : ''}
+          ${a.teams.length ? html`<div class="team-list" role="radiogroup" aria-label="الفرق">${a.teams.map((t) => teamOption(t, firstAvail && t._id === firstAvail._id, a.priceUnit))}</div>`
             : empty('لا توجد فرق بعد', 'سيتم إضافة الفرق قريباً', 'layers')}
           ${mode === 'servant' ? html`
-            <div class="row-between"><span class="label">عدد المخدومين</span>
+            <div class="row-between"><span class="label">${a.priceUnit === 'team' ? 'عدد الفرق' : 'عدد المخدومين'}</span>
               <div class="qty"><button type="button" data-q="+1" aria-label="زيادة">+</button><input id="qty" type="number" min="1" value="1" inputmode="numeric" aria-label="الكمية"><button type="button" data-q="-1" aria-label="إنقاص">−</button></div></div>
             <div class="buy-total"><span class="muted">الإجمالي</span><b class="price" id="buy-total">—</b></div>
             <button class="btn btn-primary btn-lg btn-block" id="add-cart" ${firstAvail ? '' : 'disabled'}>${icon('cart')} أضف إلى السلة</button>
@@ -131,7 +132,7 @@ export async function renderActivity(root, id, { mode, onAdd, backHref }) {
   update();
 }
 
-function teamOption(t, checked) {
+function teamOption(t, checked, unit = 'child') {
   const disabled = !t.purchasable;
   return html`<label class="team-option ${disabled ? 'is-disabled' : ''}">
     <input type="radio" name="team" value="${t._id}" data-price="${t.price}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
@@ -141,7 +142,7 @@ function teamOption(t, checked) {
       ${capacityMeter(t)}
       ${disabled && t.purchaseBlockedReason ? html`<span class="tiny" style="color:var(--danger)">${t.purchaseBlockedReason}</span>` : ''}
     </div>
-    <div class="price">${money(t.price)}<div class="tiny muted" style="text-align:end">للمخدوم</div></div>
+    <div class="price">${money(t.price)}<div class="tiny muted" style="text-align:end">${unit === 'team' ? 'للفريق' : 'للمخدوم'}</div></div>
   </label>`;
 }
 

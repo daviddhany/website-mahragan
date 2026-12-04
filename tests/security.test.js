@@ -165,7 +165,7 @@ describe('A01 Broken access control / privilege escalation', () => {
     const s = await servant();
     const cat = await M.ActivityCategory.create({ name: 'فنون' });
     const act = await M.Activity.create({ name: 'رسم', category: cat._id });
-    const team = await M.Team.create({ activity: act._id, name: 'فريق', price: 10, capacity: 10 });
+    const team = await M.Team.create({ activity: act._id, name: 'فريق', price: 10, capacity: 10, genderRule: 'male' });
     await s.c.post('/api/me/cart/items', { teamId: String(team._id), quantity: 1 });
     const co = await s.c.post('/api/me/checkout', { checkoutKey: 'sec-key-0001' });
     const fd = new FormData(); fd.append('proof', PNG(), 'p.png');
@@ -223,7 +223,7 @@ describe('A03 Injection, A05 Misconfiguration, input handling', () => {
     const s = await servant();
     const cat = await M.ActivityCategory.create({ name: 'ثقافي' });
     const act = await M.Activity.create({ name: 'معلومات', category: cat._id });
-    const team = await M.Team.create({ activity: act._id, name: 'فردي', price: 5, capacity: 10 });
+    const team = await M.Team.create({ activity: act._id, name: 'فردي', price: 5, capacity: 10, genderRule: 'male' });
     await s.c.post('/api/me/cart/items', { teamId: String(team._id), quantity: 1 });
     const co = await s.c.post('/api/me/checkout', { checkoutKey: 'sec-key-0002' });
     for (const [body, type, name] of [['<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', 'image/png', 'x.png'], ['<html><script>alert(1)</script>', 'application/pdf', 'x.pdf'], ['MZ\x90\x00', 'image/jpeg', 'x.exe']]) {
