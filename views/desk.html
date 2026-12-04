@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2efe8">
+  <title>مكتب مراجعة المدفوعات · مهرجان الكرازة</title>
+  <link rel="icon" href="/img/mark.svg">
+  <link rel="stylesheet" href="/css/app.css">
+  <script type="module" src="/js/desk.js"></script>
+</head>
+<body class="theme-desk">
+  <div class="desk">
+    <header class="desk-top">
+      <a class="brand" href="/desk"><img src="/img/mark.svg" alt="" style="width:34px;height:34px"><span><b>مكتب مراجعة المدفوعات</b><small id="who"></small></span></a>
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <div class="searchbox" style="min-width:220px;flex:1;max-width:340px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg><input class="input" id="q" type="search" placeholder="رقم الطلب أو الخادم" style="min-height:40px"></div>
+      <span class="spacer"></span>
+      <span class="small muted" id="hint"></span>
+      <div class="row" id="top-links"></div>
+    </header>
+    <div class="desk-body">
+      <aside class="queue" id="queue" aria-label="قائمة المدفوعات"></aside>
+      <section class="review" id="review" aria-live="polite"></section>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e1a22">
+  <title>لوحة الإدارة · مهرجان الكرازة</title>
+  <link rel="icon" href="/img/mark.svg">
+  <link rel="stylesheet" href="/css/app.css">
+  <script type="module" src="/js/admin.js"></script>
+</head>
+<body class="theme-admin dash">
+  <div class="dash-bg" aria-hidden="true"></div>
+  <div class="dash-shell">
+    <nav class="rail" id="sidebar" aria-label="القائمة الجانبية"></nav>
+    <div class="dash-body">
+      <header class="topbar" id="topbar">
+        <button class="btn btn-ghost btn-icon menu-toggle" id="menu" aria-label="القائمة"></button>
+        <nav class="crumbs" id="crumbs" aria-label="مسار الصفحة"></nav>
+        <span class="spacer"></span>
+        <div class="cmd" id="cmd">
+          <span class="cmd-icon" id="cmd-icon"></span>
+          <input class="cmd-input" id="cmd-input" type="search" placeholder="ابحث عن صفحة، خادم، كود فريق…" aria-label="بحث سريع" autocomplete="off">
+          <span class="kbd">Ctrl K</span>
+          <div class="cmd-menu" id="cmd-menu" hidden></div>
+        </div>
+        <div class="topbar-actions" id="top-quick"></div>
+      </header>
+      <section class="page-head" id="page-head"></section>
+      <main class="admin-main" id="view"></main>
+    </div>
+  </div>
+</body>
+</html>
