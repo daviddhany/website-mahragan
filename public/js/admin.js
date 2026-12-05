@@ -6,6 +6,7 @@ import {
   capacityMeter, getSocket, phone, bindDropzone, dropzone, enforceAccountGate, accountModal
 } from './core.js';
 import { bindPill, countUp } from './motion.js';
+import { openWalletDesk, renderWalletDesk } from './wallet-staff.js';
 
 const view = $('#view');
 let railPill = null;
@@ -28,6 +29,7 @@ const NAV = [
   ['العمليات', [
     ['#/orders', 'receipt', 'الطلبات', () => can('orders.view'), null, 'كل طلب يُدفع بتحويل واحد يغطي كل عناصره.'],
     ['#/payments', 'wallet', 'المدفوعات', () => canAny('payments.view', 'payments.review'), 'pending', 'إثباتات الدفع وسجل المراجعة؛ التأكيد يفتح التسجيل لكل عناصر الطلب.'],
+    ['#/wallet', 'wallet', 'محافظ الخدام', () => can('wallet.manage'), null, 'استرداد مبالغ الطلبات المدفوعة لمحفظة الخادم، أو إضافة رصيد له بكوده.'],
     ['#/support', 'inbox', 'صندوق الدعم', () => can('support.handle'), 'support', 'محادثات الخدام المباشرة: الإسناد، الرد، والمتابعة.']
   ]],
   ['المشاركون', [
@@ -641,19 +643,55 @@ async function orderModal(id, reload) {
         <dt>التاريخ</dt><dd>${date(o.createdAt, true)}</dd><dt>حالة الدفع</dt><dd>${payBadge(o.paymentStatus)}</dd><dt>الطلب</dt><dd>${o.status === 'active' ? 'نشط' : html`<span class="badge danger">ملغي</span> ${o.cancelReason}`}</dd>
         <dt>حجز الأماكن</dt><dd>${o.reservationMode === 'hold_on_checkout' ? 'محجوزة عند الطلب' : 'بدون حجز'}</dd></dl>
       <div><div class="table-wrap"><table class="table"><thead><tr><th>العنصر</th><th>العدد</th><th>سعر وقت الشراء</th><th>مسجّل</th></tr></thead>
-        <tbody>${o.items.map((i) => html`<tr><td><b>${i.activityName}</b><div class="tiny muted">${i.teamName}</div></td><td class="num">${i.quantity}${i.unit === 'team' ? html` <span class="tiny muted">${i.quantity === 1 ? 'فريق' : 'فرق'}</span>` : ''}</td><td>${money(i.subtotal)}<div class="tiny muted">${money(i.unitPrice)}</div></td><td class="num">${i.registeredCount}</td></tr>`)}</tbody></table></div>
-        <div class="summary-total"><span>الإجمالي</span><span>${money(o.total)}</span></div></div></div>
+        <tbody>${o.items.map((i) => html`<tr><td><b>${i.activityName}</b><div class="tiny muted">${i.teamName}</div></td><td class="num">${i.quantity}${i.unit === 'team' ? html` <span class="tiny muted">${i.quantity === 1 ? 'فريق' : 'فرق'}</span>` : ''}</td><td>${money(i.subtotal)}<div class="tiny muted">${money(i.unitPrice)}</div></td><td class="num">${i.registeredCount}${o.status === 'active' && can('wallet.manage') && o.paymentStatus !== 'pending_verification' && (i.quantity > 1 || o.items.length > 1) ? html` <button class="btn btn-ghost btn-sm" data-reduce="${i._id}" title="تقليل العدد">${icon('minus')} تقليل</button>` : ''}</td></tr>`)}</tbody></table></div>
+        <div class="summary-total"><span>الإجمالي</span><span>${money(o.total)}</span></div>
+        ${o.walletUsed ? html`<div class="summary-line small"><span>${icon('wallet')} من محفظة الخادم</span><span>${money(o.walletUsed)}</span></div><div class="summary-line small"><span>بالتحويل</span><span>${money(o.total - o.walletUsed)}</span></div>` : ''}
+        ${o.refundedAmount ? html`<div class="summary-line small" style="color:var(--success)"><span>مسترد إلى المحفظة</span><span>${money(o.refundedAmount)}</span></div>` : ''}</div></div>
       ${p ? html`<hr class="divider"><h3>الدفع</h3><div class="row">${p.proof ? html`<a class="btn btn-soft btn-sm" href="/api/files/payment/${p._id}" target="_blank" rel="noopener">${icon('eye')} عرض الإثبات</a>` : ''}
         ${p.reviewedBy ? html`<span class="small muted">راجعه ${p.reviewedBy.fullName} · ${date(p.reviewedAt, true)}</span>` : ''}
         ${p.status === 'pending_verification' && can('payments.review') ? html`<a class="btn btn-primary btn-sm" href="/desk#${p._id}">مراجعة في المكتب</a>` : ''}</div>
         <ul class="history-list" style="margin-top:12px">${p.history.map((h) => html`<li class="${h.action}"><div><b>${h.action}</b> <span class="tiny muted">${date(h.at, true)} ${h.by ? `· ${h.by.fullName}` : ''}</span>${h.note ? html`<div class="small">${h.note}</div>` : ''}</div></li>`)}</ul>` : ''}
       ${registrations.length ? html`<hr class="divider"><h3>المخدومين المسجلين (<span class="num">${registrations.filter((r) => r.status === 'registered').length}</span>)</h3><div class="small">${registrations.filter((r) => r.status === 'registered').map((r) => `${r.child?.fullName} (${r.team?.name})`).join('، ')}</div>` : ''}`,
-    foot: html`${o.status === 'active' && can('orders.manage') ? html`<button class="btn btn-danger" id="cancel">إلغاء الطلب</button>` : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
+    foot: html`${can('wallet.manage') && o.servant ? html`<button class="btn btn-soft" id="wallet" style="margin-inline-end:auto">${icon('wallet')} محفظة الخادم / استرداد</button>` : ''}${o.status === 'active' && can('orders.manage') ? html`<button class="btn btn-danger" id="cancel">إلغاء الطلب</button>` : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
   });
-  m.$('#cancel')?.addEventListener('click', async () => {
-    const reason = await confirmDialog({ title: 'إلغاء الطلب', message: 'سيتم تحرير الأماكن المحجوزة. لا يمكن إلغاء طلب له تسجيلات.', danger: true, confirmText: 'إلغاء الطلب', input: { label: 'سبب الإلغاء', required: true } });
-    if (!reason) return;
-    try { await api.post(`/api/admin/orders/${o._id}/cancel`, { reason }); toast('تم إلغاء الطلب'); m.close(); reload?.(); } catch (e) { toastError(e); }
+  m.$('#wallet')?.addEventListener('click', () => openWalletDesk({ servantId: o.servant._id }));
+  m.el.querySelectorAll('[data-reduce]').forEach((b) => b.addEventListener('click', async () => {
+    const it = o.items.find((x) => String(x._id) === b.dataset.reduce);
+    const w = it.unit === 'team' ? 'فريق' : 'مكان';
+    const n = await confirmDialog({
+      title: `تقليل ${it.activityName} – ${it.teamName}`,
+      message: `العدد الحالي ${it.quantity} ${w} × ${num(it.unitPrice)} ج.م. ${o.paymentStatus === 'confirmed' ? 'ثمن المحذوف يرجع لمحفظة الخادم.' : 'يقل المطلوب تحويله.'} يُحذف فقط غير المستخدم.`,
+      confirmText: 'تقليل', input: { type: 'number', value: 1, label: `تقليل بعدد (${w})`, required: true, placeholder: '1', error: 'اكتب عدداً صحيحاً (1 أو أكثر)' }
+    });
+    if (!n) return;
+    try {
+      const r = await api.post(`/api/admin/wallet/orders/${o._id}/reduce`, { itemId: it._id, by: Number(n) });
+      toast(r.refunded ? `تم التقليل واسترداد ${num(r.refunded)} ج.م لمحفظة الخادم` : `تم التقليل — الإجمالي الآن ${num(r.total)} ج.م`, 'success', 6000);
+      m.close(); reload?.(); orderModal(o._id, reload);
+    } catch (e) { toastError(e); }
+  }));
+  m.$('#cancel')?.addEventListener('click', () => {
+    const paid = o.paymentStatus === 'confirmed' ? o.total - (o.walletUsed || 0) - (o.refundedAmount || 0) : 0;
+    const d = modal({
+      title: `إلغاء الطلب ${o.orderNumber}`,
+      body: html`<p class="muted" style="margin-top:0">سيتم تحرير الأماكن المحجوزة. لا يمكن إلغاء طلب له تسجيلات.${o.walletUsed ? ` المبلغ المدفوع من المحفظة (${num(o.walletUsed)} ج.م) يرجع لها تلقائياً.` : ''}</p>
+        <div class="field"><label for="cx-reason">سبب الإلغاء</label><input class="input" id="cx-reason" required maxlength="300"></div>
+        ${paid > 0 && can('wallet.manage') ? html`<label class="wallet-use" style="margin-top:12px"><input type="checkbox" id="cx-refund" checked>
+          <span><b>استرداد المبلغ المدفوع (${money(paid)}) إلى محفظة الخادم</b><span class="tiny muted" style="display:block">يقدر الخادم يستخدمه في أي طلب جديد.</span></span></label>` : ''}`,
+      foot: html`<button class="btn btn-ghost" data-close>رجوع</button><button class="btn btn-danger" id="cx-go">إلغاء الطلب</button>`
+    });
+    d.$('#cx-go').addEventListener('click', (e) => {
+      const reason = d.$('#cx-reason').value.trim();
+      if (!reason) { toast('اكتب سبب الإلغاء', 'error'); d.$('#cx-reason').focus(); return; }
+      withLoading(e.currentTarget, async () => {
+        try {
+          const r = await api.post(`/api/admin/orders/${o._id}/cancel`, { reason, refund: !!d.$('#cx-refund')?.checked });
+          const back = (r.refunded || 0) + (r.walletReturned || 0);
+          toast(back ? `تم إلغاء الطلب وإرجاع ${num(back)} ج.م لمحفظة الخادم` : 'تم إلغاء الطلب', 'success');
+          d.close(); m.close(); reload?.();
+        } catch (err) { toastError(err); }
+      });
+    });
   });
 }
 async function orders() {
@@ -832,8 +870,9 @@ async function servantModal(id, reload) {
       ${activityCodes.length ? html`<hr class="divider"><h3>أكواد الأنشطة</h3><div class="row">${activityCodes.map((c) => html`<span class="code-pill"><b class="num">${c.code}</b><span>${c.activity}</span></span>`)}</div>` : ''}
       <hr class="divider"><h3>الطلبات</h3>${os.length ? os.map((o) => html`<div class="row-between small" style="padding:4px 0"><span class="num">${o.orderNumber}</span>${payBadge(o.paymentStatus)}<span>${money(o.total)}</span></div>`) : html`<p class="muted small">لا توجد طلبات</p>`}
       ${rs.length ? html`<hr class="divider"><h3>المخدومين (<span class="num">${rs.length}</span>)</h3><div class="small">${rs.map((r) => `${r.child?.fullName} – ${r.activity?.name}`).join('، ')}</div>` : ''}`,
-    foot: html`${can('servants.manage') ? html`<button class="btn btn-ghost" id="temp-pw" style="margin-inline-end:auto">${icon('key')} كلمة مرور مؤقتة</button>` : ''}${can('servants.manage') ? (s.status === 'active' ? html`<button class="btn btn-danger" id="st" data-s="suspended">إيقاف الحساب</button>` : html`<button class="btn btn-success" id="st" data-s="active">إعادة التفعيل</button>`) : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
+    foot: html`${can('wallet.manage') ? html`<button class="btn btn-soft" id="sv-wallet">${icon('wallet')} المحفظة (${money(s.walletBalance || 0)})</button>` : ''}${can('servants.manage') ? html`<button class="btn btn-ghost" id="temp-pw" style="margin-inline-end:auto">${icon('key')} كلمة مرور مؤقتة</button>` : ''}${can('servants.manage') ? (s.status === 'active' ? html`<button class="btn btn-danger" id="st" data-s="suspended">إيقاف الحساب</button>` : html`<button class="btn btn-success" id="st" data-s="active">إعادة التفعيل</button>`) : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
   });
+  m.$('#sv-wallet')?.addEventListener('click', () => { m.close(); openWalletDesk({ servantId: s._id }); });
   m.$('#grade-sel')?.addEventListener('change', async (e) => {
     try { await api.post(`/api/admin/servants/${s._id}/grade`, { grade: e.target.value }); toast('تم تغيير الصف', 'success'); reload(); }
     catch (err) { toastError(err); e.target.value = s.grade || ''; }
@@ -852,6 +891,15 @@ async function servantModal(id, reload) {
     if (!reason) return;
     try { await api.post(`/api/admin/servants/${s._id}/status`, { status, reason: typeof reason === 'string' ? reason : '' }); toast('تم التحديث', 'success'); m.close(); reload(); } catch (err) { toastError(err); }
   });
+}
+
+/* ───────────── wallets ───────────── */
+function walletPage() {
+  top('محافظ الخدام', can('reports.export') ? html`<a class="btn btn-sm" href="/api/admin/export/wallet?format=xlsx">${icon('download')} Excel</a>` : '');
+  mount(view, html`<div class="card card-pad" style="max-width:980px">
+    <p class="small muted" style="margin-top:0">ابحث بكود الخادم ثم اختر: <b>استرداد</b> مبلغ من طلب مدفوع إلى محفظته، أو <b>إضافة رصيد</b> لسبب آخر. يستخدم الخادم الرصيد في أي طلب جديد، وكل عملية مسجلة في سجل العمليات.</p>
+    <div id="wallet-root"></div></div>`);
+  renderWalletDesk($('#wallet-root'));
 }
 
 /* ───────────── geo ───────────── */
@@ -1006,9 +1054,9 @@ async function reports() {
       <div class="table-wrap"><table class="table stack-sm"><thead><tr><th>النشاط</th><th>الفريق</th><th>السعة</th><th>مسجّل</th><th>محجوز</th><th>المتبقي</th><th>الإشغال</th></tr></thead>
       <tbody>${r.capacity.map((t) => html`<tr><td data-label="النشاط">${t.activity}</td><td data-label="الفريق"><b>${t.team}</b></td><td data-label="السعة" class="num">${t.capacity ?? '∞'}</td><td data-label="مسجّل" class="num">${t.registeredCount}</td><td data-label="محجوز" class="num">${t.heldCount}</td><td data-label="المتبقي" class="num">${t.remaining ?? '∞'}</td><td data-label="الإشغال">${capacityMeter(t)}</td></tr>`)}</tbody></table></div></div>
     ${can('reports.export') ? html`<div class="card card-pad" style="margin-top:18px"><h3>تصدير البيانات</h3>
-      <div class="panel-note success" style="margin-bottom:10px">${icon('download')}<span>ملف Excel واحد يحتوي كل الأوراق: الملخص، الكنائس، الخدام، الطلبات، المدفوعات، التسجيلات، المخدومين، سعة الفرق.</span><a class="btn btn-success btn-sm" style="margin-inline-start:auto" href="/api/admin/export/all">تحميل الملف الشامل</a></div>
+      <div class="panel-note success" style="margin-bottom:10px">${icon('download')}<span>ملف Excel واحد يحتوي كل الأوراق: الملخص، الكنائس، الخدام، الطلبات، المدفوعات، حركات المحافظ، التسجيلات، المخدومين، سعة الفرق.</span><a class="btn btn-success btn-sm" style="margin-inline-start:auto" href="/api/admin/export/all">تحميل الملف الشامل</a></div>
       ${exp('churches', 'الكنائس وحدود الخدام')}${exp('children', 'المخدومين (بدون تكرار)')}
-      ${exp('registrations', 'تسجيلات المخدومين (كل البيانات)')}${exp('servants', 'الخدام')}${exp('orders', 'الطلبات')}${exp('payments', 'المدفوعات وسجل المراجعة')}${exp('capacity', 'سعة الفرق')}</div>` : ''}`);
+      ${exp('registrations', 'تسجيلات المخدومين (كل البيانات)')}${exp('servants', 'الخدام')}${exp('orders', 'الطلبات')}${exp('payments', 'المدفوعات وسجل المراجعة')}${exp('wallet', 'حركات محافظ الخدام (استرداد وإضافة رصيد)')}${exp('capacity', 'سعة الفرق')}</div>` : ''}`);
 }
 
 /* ───────────── users & roles ───────────── */
@@ -1198,6 +1246,7 @@ async function audit() {
     [/^#\/children$/, guard(['registrations.view', 'registrations.manage'], children)],
     [/^#\/squads$/, guard(['registrations.view', 'registrations.manage'], squadsPage)],
     [/^#\/servants$/, guard(['servants.view', 'servants.manage'], servants)],
+    [/^#\/wallet$/, guard(['wallet.manage'], walletPage)],
     [/^#\/support$/, guard(['support.handle'], supportInbox)],
     [/^#\/geo$/, guard(['geo.manage'], geo)],
     [/^#\/reports$/, guard(['reports.view'], reports)],

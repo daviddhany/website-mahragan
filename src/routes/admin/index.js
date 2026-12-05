@@ -8,4 +8,5 @@ router.use(require('./catalog'));
 router.use(require('./operations'));
 router.use(require('./system'));
 router.use(require('./reports'));
+router.use(require('./wallet'));
 module.exports = router;

@@ -21,7 +21,7 @@ const NAV = [
 function setActive() {
   const h = location.hash || '#/';
   const key = h === '#/' ? '#/' : `#/${h.split('/')[1]}`;
-  const map = { '#/activity': '#/market', '#/children': '#/register', '#/checkout': '#/orders', '#/cart': '#/market' };
+  const map = { '#/activity': '#/market', '#/children': '#/register', '#/checkout': '#/orders', '#/cart': '#/market', '#/wallet': '#/' };
   const active = map[key] || key;
   $$('#tabs a, #bottom-nav a').forEach((a) => a.classList.toggle('is-active', a.getAttribute('href') === active));
   tabsPill?.sync();
@@ -70,6 +70,11 @@ async function overview() {
       <div class="card stat"><span class="stat-icon">${icon('child')}</span><span class="stat-label">مخدومين مسجلين</span><span class="stat-value num">${o.registeredSeats}</span><span class="stat-foot">من <span class="num">${o.purchasedSeats}</span> مكان مدفوع</span></div>
       <div class="card stat"><span class="stat-icon">${icon('cart')}</span><span class="stat-label">في السلة</span><span class="stat-value num">${o.cartCount}</span><span class="stat-foot"><a href="#/cart">عرض السلة</a></span></div>
     </div>
+
+    <a class="card wallet-strip" href="#/wallet" style="margin-top:18px">
+      <span class="stat-icon">${icon('wallet')}</span>
+      <span style="flex:1;min-width:0"><b>محفظتي</b><span class="tiny muted" style="display:block">المبالغ المستردة ورصيدك المضاف — تُستخدم في أي طلب جديد</span></span>
+      <b class="price">${money(o.walletBalance || 0)}</b></a>
 
     ${o.activityCodes.length ? html`<div class="card card-pad" style="margin-top:18px">
       <div class="row-between"><h3 style="margin:0">${icon('tag')} أكوادك في الأنشطة</h3><span class="tiny muted">كود الخادم + كود النشاط</span></div>
@@ -149,6 +154,7 @@ async function cart() {
         <h3>ملخص الطلب</h3>
         ${c.items.filter((i) => i.available).map((i) => html`<div class="summary-line small"><span>${i.activity.name} – ${i.team.name} × <span class="num">${i.quantity}</span> ${unitWord(i, i.quantity)}</span><span>${money(i.subtotal)}</span></div>`)}
         <div class="summary-total"><span>الإجمالي</span><span>${money(c.total)}</span></div>
+        ${c.walletBalance > 0 ? html`<div class="panel-note success small" style="margin-top:14px">${icon('wallet')}<span>في محفظتك <b>${money(c.walletBalance)}</b> — تقدر تستخدمها في الخطوة الجاية.</span></div>` : ''}
         <div class="panel-note small" style="margin:14px 0">${icon('wallet')}<span>طلب واحد ودفعة واحدة بانستاباي لكل العناصر. ${c.reservationMode === 'hold_on_checkout' ? 'سيتم حجز الأماكن لك فور إنشاء الطلب.' : ''}</span></div>
         <a class="btn btn-primary btn-lg btn-block ${c.canCheckout ? '' : 'is-disabled'}" href="${c.canCheckout ? '#/checkout' : '#/cart'}" ${c.canCheckout ? '' : 'aria-disabled="true" style="opacity:.5;pointer-events:none"'}>متابعة لإتمام الطلب</a>
         <a class="btn btn-ghost btn-block" href="#/market" style="margin-top:8px">متابعة التسوق</a>
@@ -186,17 +192,31 @@ async function checkout() {
           <td data-label="العدد" class="num">${i.quantity}</td><td data-label="سعر المخدوم">${money(i.unitPrice)}</td><td data-label="الإجمالي"><b>${money(i.subtotal)}</b></td></tr>`)}</tbody>
       </table></div></div>
       <aside class="card card-pad stack">
-        <div class="summary-total" style="border:0;margin:0;padding:0"><span>المطلوب دفعه</span><span>${money(c.total)}</span></div>
-        <div class="panel-note small">${icon('info')}<span>بعد التأكيد سيُنشأ <b>طلب واحد</b> يغطي كل العناصر، وتدفعه <b>بتحويل واحد</b>.</span></div>
+        <div class="summary-line"><span>إجمالي الطلب</span><span>${money(c.total)}</span></div>
+        ${c.walletBalance > 0 ? html`<label class="wallet-use"><input type="checkbox" id="use-wallet" checked>
+          <span><b>استخدم رصيد المحفظة</b><span class="tiny muted" style="display:block">رصيدك ${money(c.walletBalance)} · سيُخصم <b id="w-used">${money(Math.min(c.walletBalance, c.total))}</b></span></span></label>` : ''}
+        <div class="summary-total" style="border:0;margin:0;padding:0"><span>المطلوب تحويله</span><span id="due">${money(c.total)}</span></div>
+        <div class="panel-note small" id="due-note">${icon('info')}<span>بعد التأكيد سيُنشأ <b>طلب واحد</b> يغطي كل العناصر، وتدفعه <b>بتحويل واحد</b>.</span></div>
         ${c.canCheckout ? '' : html`<div class="panel-note danger small">بعض العناصر غير متاحة، عدّل السلة أولاً.</div>`}
         <button class="btn btn-primary btn-lg btn-block" id="place" ${c.canCheckout ? '' : 'disabled'}>تأكيد وإنشاء الطلب</button>
       </aside>
     </div>`);
+  const useW = $('#use-wallet');
+  const syncDue = () => {
+    const used = useW && useW.checked ? Math.min(c.walletBalance, c.total) : 0;
+    const due = Math.round((c.total - used) * 100) / 100;
+    $('#due').textContent = moneyText(due);
+    $('#due-note').innerHTML = (due === 0
+      ? html`${icon('check')}<span>رصيد المحفظة يغطي الطلب كاملاً — سيتأكد الطلب فوراً بدون تحويل.</span>`
+      : html`${icon('info')}<span>بعد التأكيد سيُنشأ <b>طلب واحد</b> يغطي كل العناصر، وتحوّل <b>${money(due)}</b> بتحويل واحد.</span>`).s;
+  };
+  useW?.addEventListener('change', syncDue);
+  syncDue();
   $('#place').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
     try {
-      const r = await api.post('/api/me/checkout', { checkoutKey: key });
+      const r = await api.post('/api/me/checkout', { checkoutKey: key, useWallet: !!(useW && useW.checked) });
       sessionStorage.removeItem('checkoutKey');
-      toast(`تم إنشاء الطلب ${r.orderNumber}`, 'success');
+      toast(r.paymentStatus === 'confirmed' ? `تم إنشاء الطلب ${r.orderNumber} ودفعه بالكامل من المحفظة 🎉` : `تم إنشاء الطلب ${r.orderNumber}`, 'success');
       refreshCartCount();
       location.hash = `#/orders/${r.orderId}`;
     } catch (err) {
@@ -216,6 +236,7 @@ async function orders() {
         <div class="row-between"><span class="order-no">${o.orderNumber}</span>${o.status === 'cancelled' ? html`<span class="badge">ملغي</span>` : payBadge(o.paymentStatus)}</div>
         <div class="small muted">${o.items.map((i) => `${i.activityName} – ${i.teamName} × ${i.quantity}`).join(' · ')}</div>
         ${o.paymentStatus === 'rejected' && o.rejectionReason ? html`<div class="panel-note danger small">سبب الرفض: ${o.rejectionReason}</div>` : ''}
+        ${o.walletUsed || o.refundedAmount ? html`<div class="tiny muted">${o.walletUsed ? html`${icon('wallet')} ${money(o.walletUsed)} من المحفظة` : ''}${o.walletUsed && o.refundedAmount ? ' · ' : ''}${o.refundedAmount ? html`مسترد ${money(o.refundedAmount)}` : ''}</div>` : ''}
         <div class="row-between"><span class="price">${money(o.total)}</span>
           <span class="small muted">${o.paymentStatus === 'confirmed' ? html`مسجّل <b class="num">${o.registered}</b>/<span class="num">${o.purchased}</span>` : date(o.createdAt)}</span></div>
       </a>`)}</div>` : html`<div class="card">${empty('لا توجد طلبات بعد', 'ابدأ بإضافة أنشطة إلى السلة', 'receipt', html`<a class="btn btn-primary" href="#/market">تصفّح الأنشطة</a>`)}</div>`}`);
@@ -240,6 +261,7 @@ async function orderDetail(id) {
   try { d = await api.get(`/api/me/orders/${id}`); } catch (e) { return mount(view, empty('الطلب غير موجود', e.message, 'alert')); }
   const { order: o, payment: p, instapay: ip } = d;
   const canPay = o.status === 'active' && ['awaiting_payment', 'rejected'].includes(o.paymentStatus);
+  const due = p ? p.amount : o.total;
   const purchased = o.items.reduce((s, i) => s + i.quantity, 0);
   const registered = o.items.reduce((s, i) => s + i.registeredCount, 0);
   mount(view, html`<a class="back-link" href="#/orders">${icon('arrow')} كل الطلبات</a>
@@ -253,8 +275,8 @@ async function orderDetail(id) {
 
     ${canPay ? html`<div class="pay-panel" style="margin-bottom:18px">
       <div class="instapay-box">
-        <span class="label">المبلغ المطلوب تحويله (إجمالي الطلب)</span>
-        <div class="amount-due"><span class="num">${num(o.total)}</span> <small style="font-size:1rem">ج.م</small></div>
+        <span class="label">${o.walletUsed ? `المبلغ المطلوب تحويله (بعد خصم ${moneyText(o.walletUsed)} من المحفظة)` : 'المبلغ المطلوب تحويله (إجمالي الطلب)'}</span>
+        <div class="amount-due"><span class="num">${num(due)}</span> <small style="font-size:1rem">ج.م</small></div>
         ${ip.address ? html`<div class="copy-row"><span><span class="tiny" style="color:#e9d5ff">عنوان انستاباي</span><br><b>${ip.address}</b></span><button class="btn btn-sm" data-copy="${ip.address}">${icon('copy')} نسخ</button></div>` : ''}
         ${ip.phone ? html`<div class="copy-row"><span><span class="tiny" style="color:#e9d5ff">رقم المحفظة / الموبايل</span><br><b>${ip.phone}</b></span><button class="btn btn-sm" data-copy="${ip.phone}">${icon('copy')} نسخ</button></div>` : ''}
         ${ip.accountName ? html`<div class="small">باسم: <b>${ip.accountName}</b></div>` : ''}
@@ -265,7 +287,7 @@ async function orderDetail(id) {
       </div>
       <form class="card card-pad stack" id="proof-form">
         <h3 style="margin:0">${o.paymentStatus === 'rejected' ? 'إرسال إثبات جديد' : 'رفع إثبات التحويل'}</h3>
-        <p class="small muted" style="margin:0">إثبات واحد فقط لكل الطلب. حوّل المبلغ الإجمالي كاملاً.</p>
+        <p class="small muted" style="margin:0">إثبات واحد فقط لكل الطلب. حوّل المبلغ المطلوب كاملاً.</p>
         ${dropzone('proof', 'صورة إيصال التحويل', 'image/*,application/pdf', true)}
         <div class="field"><label for="senderName">اسم صاحب الحساب المحوِّل (اختياري)</label><input class="input" id="senderName" name="senderName" maxlength="120"></div>
         <div class="field"><label for="senderReference">رقم العملية / المرجع (اختياري)</label><input class="input" id="senderReference" name="senderReference" dir="ltr" maxlength="120"></div>
@@ -276,6 +298,11 @@ async function orderDetail(id) {
     <div class="grid grid-2">
       <div class="card">
         <div class="card-head"><h3>عناصر الطلب</h3><span class="price">${money(o.total)}</span></div>
+        ${o.walletUsed || o.refundedAmount ? html`<div class="card-pad stack" style="--gap:6px;padding-block:10px;border-bottom:1px solid var(--line-2)">
+          ${o.walletUsed ? html`<div class="summary-line small"><span>${icon('wallet')} مدفوع من المحفظة</span><span>${money(o.walletUsed)}</span></div>
+          <div class="summary-line small"><span>${o.status === 'cancelled' ? 'كان مطلوب تحويله' : 'بالتحويل (انستاباي)'}</span><span>${money(due)}</span></div>` : ''}
+          ${o.refundedAmount ? html`<div class="summary-line small" style="color:var(--success)"><span>مسترد إلى محفظتك</span><span>${money(o.refundedAmount)}</span></div>` : ''}
+        </div>` : ''}
         <div class="table-wrap"><table class="table stack-sm"><thead><tr><th>النشاط / الفريق</th><th>العدد</th><th>السعر</th><th>مسجّل</th></tr></thead>
           <tbody>${o.items.map((i) => html`<tr><td data-label="النشاط"><b>${i.activityName}</b><div class="tiny muted">${i.teamName}</div>${i.participantCode ? html`<span class="code-pill sm"><b class="num">${i.participantCode}</b></span>` : ''}</td>
             <td data-label="العدد" class="num">${i.quantity}</td><td data-label="السعر">${money(i.subtotal)}<div class="tiny muted">${money(i.unitPrice)} للمخدوم</div></td>
@@ -284,7 +311,7 @@ async function orderDetail(id) {
       <div class="card card-pad">
         <h3>سجل الدفع</h3>
         ${p && p.history.length ? html`<ul class="history-list">${p.history.slice().reverse().map((h) => html`<li class="${h.action}"><div>
-          <b>${{ created: 'إنشاء الطلب', submitted: 'إرسال إثبات الدفع', confirmed: 'تأكيد الدفع', rejected: 'رفض الإثبات', cancelled: 'إلغاء' }[h.action]}</b>
+          <b>${{ created: 'إنشاء الطلب', submitted: 'إرسال إثبات الدفع', confirmed: 'تأكيد الدفع', rejected: 'رفض الإثبات', cancelled: 'إلغاء', adjusted: 'تعديل الكمية' }[h.action]}</b>
           <div class="tiny muted">${date(h.at, true)}</div>${h.note ? html`<div class="small">${h.note}</div>` : ''}</div></li>`)}</ul>` : empty('لا يوجد سجل', '', 'history')}
         ${p?.hasProof ? html`<a class="btn btn-soft btn-sm" href="/api/files/payment/${p._id}" target="_blank" rel="noopener">${icon('eye')} عرض آخر إثبات مرفوع</a>` : ''}
         ${canPay ? html`<hr class="divider"><button class="btn btn-ghost btn-sm" id="cancel-order" style="color:var(--danger)">${icon('x')} إلغاء الطلب</button>` : ''}
@@ -513,6 +540,31 @@ function supportPage() {
   new SupportClient($('#support-page'), { onUnread: setUnread });
 }
 
+/* ───────────── wallet ───────────── */
+const WALLET_KIND = { refund: 'استرداد', credit: 'إضافة رصيد', purchase: 'دفع طلب', return: 'إرجاع رصيد' };
+async function walletPage() {
+  mount(view, loader());
+  const w = await api.get('/api/me/wallet');
+  mount(view, html`${pageTitle('محفظتي', 'المبالغ المستردة والرصيد المضاف من السكرتارية — استخدمها في أي طلب جديد')}
+    <div class="wallet-hero card card-pad">
+      <span class="tiny">الرصيد المتاح</span>
+      <div class="amount-due"><span class="num">${num(w.balance)}</span> <small style="font-size:1rem">ج.م</small></div>
+      <div class="small">عند إتمام أي طلب اختر «استخدم رصيد المحفظة» ليُخصم من المبلغ المطلوب تحويله.</div>
+      <a class="btn btn-accent" href="#/market" style="align-self:start">${icon('store')} تصفّح الأنشطة</a>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <div class="card-head"><h3>حركات المحفظة</h3></div>
+      ${w.transactions.length ? html`<div>${w.transactions.map((t) => html`<div class="wallet-tx">
+        <span class="wallet-tx-icon ${t.amount > 0 ? 'in' : 'out'}">${icon(t.amount > 0 ? 'plus' : 'receipt')}</span>
+        <span style="flex:1;min-width:0"><b>${WALLET_KIND[t.kind] || t.kind}</b>
+          <span class="tiny muted" style="display:block">${t.note || ''}${t.order ? html` · <a href="#/orders/${t.order._id}" class="num">${t.order.orderNumber}</a>` : ''}</span>
+          <span class="tiny muted">${date(t.createdAt, true)}</span></span>
+        <span style="text-align:end"><b class="num" style="color:${t.amount > 0 ? 'var(--success)' : 'var(--danger)'}" dir="ltr">${t.amount > 0 ? '+' : '−'}${num(Math.abs(t.amount))}</b>
+          <span class="tiny muted" style="display:block">الرصيد ${num(t.balanceAfter)}</span></span></div>`)}</div>`
+        : empty('لا توجد حركات بعد', 'عند استرداد أي مبلغ أو إضافة رصيد لك سيظهر هنا', 'wallet')}
+    </div>`);
+}
+
 /* ───────────── profile ───────────── */
 async function profile() {
   mount(view, html`${pageTitle('الملف الشخصي')}
@@ -522,6 +574,7 @@ async function profile() {
         <div class="field"><label>الاسم ثلاثي</label><input class="input" name="fullName" value="${me.fullName}" required></div>
         <div class="field"><label>الصف الذي تخدمه</label><input class="input" value="${{ 1: 'أولى إعدادي', 2: 'ثانية إعدادي', 3: 'ثالثة إعدادي' }[me.grade] || '—'}" disabled><span class="hint">لتغيير الصف تواصل مع إدارة المهرجان</span></div>
         <div class="field"><label>كود الخادم</label><input class="input num" value="${me.servantCode || '—'}" dir="ltr" disabled><span class="hint">القطاع + الكنيسة - الصف + (M خادم / F خادمة) - رقمك، مثال E01-1M-01</span></div>
+        <a class="btn btn-soft btn-block" href="#/wallet">${icon('wallet')} محفظتي والمبالغ المستردة</a>
         <div class="field"><label>البريد الإلكتروني (للدخول)</label><input class="input" type="email" name="email" value="${me.email || ''}" dir="ltr" autocomplete="email" required></div>
         <div class="field"><label>رقم الموبايل</label>${phoneInput({ value: me.phone, required: true })}</div>
         <div class="field"><label>المنطقة</label><select class="input" id="pf-d"></select></div>
@@ -602,6 +655,7 @@ function toggleSupportPanel() {
     const socket = await getSocket();
     socket.on('order:update', (u) => {
       const msg = u.status === 'cancelled' ? 'تم إلغاء أحد طلباتك'
+        : u.adjusted ? `تم تعديل كمية الطلب ${u.orderNumber}`
         : u.paymentStatus === 'confirmed' ? `تم تأكيد دفع الطلب ${u.orderNumber} 🎉 يمكنك الآن تسجيل المخدومين`
           : u.paymentStatus === 'rejected' ? `تم رفض إثبات دفع الطلب ${u.orderNumber}: ${u.reason}` : 'تم تحديث طلب';
       toast(msg, u.paymentStatus === 'rejected' ? 'error' : 'success', 7000);
@@ -609,6 +663,11 @@ function toggleSupportPanel() {
       if (h.startsWith('#/orders') || h === '#/' || h === '' || h.startsWith('#/register')) router();
     });
     socket.on('support:update', (u) => { if (!panelClient && u.unread) setUnread(u.unread); });
+    socket.on('wallet:update', (u) => {
+      if (u.amount > 0 && u.kind !== 'return') toast(`تمت إضافة ${moneyText(u.amount)} إلى محفظتك 💰 رصيدك الآن ${moneyText(u.balance)}`, 'success', 7000);
+      const h = location.hash;
+      if (h === '#/wallet' || h === '#/' || h === '' || h === '#/cart') router();
+    });
   } catch { /* realtime optional */ }
 
   const safe = (fn) => async (...a) => { setActive(); try { await fn(...a); } catch (e) { toastError(e); mount(view, empty('تعذّر تحميل الصفحة', e.message, 'alert')); } };
@@ -623,7 +682,8 @@ function toggleSupportPanel() {
     [/^#\/register$/, safe(registerHub)],
     [/^#\/children$/, safe(myChildren)],
     [/^#\/support$/, safe(supportPage)],
-    [/^#\/profile$/, safe(profile)]
+    [/^#\/profile$/, safe(profile)],
+    [/^#\/wallet$/, safe(walletPage)]
   ], safe(overview));
 })();
 

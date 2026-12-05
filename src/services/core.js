@@ -45,6 +45,15 @@ async function ensureDefaultRoles() {
   for (const r of DEFAULT_ROLES) {
     await Role.updateOne({ key: r.key }, { $setOnInsert: r }, { upsert: true });
   }
+  // permissions added after a role was created are granted ONCE to the system roles that have them
+  // by default (a marker remembers it, so an admin who later removes the permission keeps it removed)
+  for (const perm of ['wallet.manage']) {
+    const mark = await Counter.findOneAndUpdate({ _id: `grant-${perm}` }, { $setOnInsert: { seq: 1 } }, { upsert: true, new: false });
+    if (mark) continue;
+    for (const r of DEFAULT_ROLES.filter((x) => x.permissions.includes(perm))) {
+      await Role.updateOne({ key: r.key }, { $addToSet: { permissions: perm } });
+    }
+  }
   invalidateRoles();
 }
 

@@ -1,0 +1,136 @@
+/* ==========================================================================
+   Glass & motion layer — loaded after app.css on every screen.
+   Simpler surfaces (frosted glass, lighter lines, one soft shadow), a calm ambient
+   background for the glass to blur, and a few small, meaningful animations.
+   All motion is switched off by the prefers-reduced-motion rule in app.css.
+   ========================================================================== */
+:root {
+  --glass: rgba(255, 255, 255, .46);
+  --glass-strong: rgba(255, 255, 255, .78);
+  --glass-dark: rgba(11, 59, 63, .62);
+  --glass-edge: rgba(255, 255, 255, .72);
+  --glass-line: rgba(20, 33, 43, .07);
+  --glass-blur: blur(20px) saturate(1.6);
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, .65), 0 6px 24px rgba(11, 59, 63, .07);
+  --glass-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, .7), 0 14px 34px rgba(11, 59, 63, .12);
+  --spring: cubic-bezier(.34, 1.45, .64, 1);
+  --r-lg: 20px;
+}
+
+/* ---------- ambient background (what the glass blurs) ---------- */
+body:not(.print-page) { background: linear-gradient(160deg, #e9f3f1 0%, #f6efe3 55%, #e6eef3 100%) fixed; }
+body:not(.print-page)::before, body:not(.print-page)::after {
+  content: ''; position: fixed; z-index: -1; pointer-events: none; border-radius: 50%; filter: blur(60px);
+}
+/* two slow floating colour blobs */
+body:not(.print-page)::before {
+  width: 55vmax; height: 55vmax; top: -18vmax; inset-inline-start: -14vmax;
+  background: radial-gradient(circle, rgba(26, 122, 128, .55), rgba(26, 122, 128, 0) 68%);
+  animation: float-a 22s ease-in-out infinite alternate;
+}
+body:not(.print-page)::after {
+  width: 50vmax; height: 50vmax; bottom: -20vmax; inset-inline-end: -12vmax;
+  background: radial-gradient(circle, rgba(242, 165, 65, .55), rgba(242, 165, 65, 0) 68%);
+  animation: float-b 26s ease-in-out infinite alternate;
+}
+@keyframes float-a { to { transform: translate3d(-8vmax, 10vmax, 0) scale(1.12); } }
+@keyframes float-b { to { transform: translate3d(9vmax, -8vmax, 0) scale(1.1); } }
+
+/* ---------- glass surfaces ---------- */
+.card, .activity-card, .how-step, .wd-hit, .queue, .slot-card.is-locked {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+.card, .activity-card, .how-step { border-radius: var(--r-lg); }
+.theme-admin .card, .dash .card { background: var(--glass); border-color: var(--glass-edge); box-shadow: var(--glass-shadow); border-radius: 20px; }
+.card .card { box-shadow: none; }                      /* no stacked shadows inside cards */
+.card-head, .modal-head, .modal-foot, .filters, .cart-item, .wallet-tx, .conv-item { border-color: var(--glass-line) !important; }
+.table th { background: transparent !important; border-bottom-color: var(--glass-line); }
+.table td { border-bottom-color: var(--glass-line); }
+.table tbody tr:hover { background: rgba(26, 122, 128, .05); }
+.wd-card, .wallet-use, .seg label { background: rgba(255, 255, 255, .5); border-color: var(--glass-line); }
+
+/* inputs: quiet, slightly frosted, clear focus */
+.input, select.input, textarea.input { background: rgba(255, 255, 255, .78); border-color: rgba(20, 33, 43, .14); transition: border-color .15s, box-shadow .2s, background .2s; }
+.input:focus { background: #fff; }
+
+/* headers and bars */
+.app-header { background: var(--glass-dark); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: 0 1px 0 rgba(255, 255, 255, .06); }
+.site-header { background: rgba(251, 248, 243, .62); }
+.desk-top, .admin-top { background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-bottom-color: var(--glass-line); }
+.topbar { background: var(--glass-strong); }
+.decision-bar { background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-color: var(--glass-edge); }
+
+/* servant bottom navigation: floating glass bar */
+.bottom-nav {
+  inset-inline: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); padding: 6px 4px;
+  background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge); border-radius: 22px; box-shadow: 0 10px 30px rgba(11, 59, 63, .14);
+}
+.bottom-nav a.is-active { background: rgba(26, 122, 128, .1); }
+.bottom-nav a.is-active::before { display: none; }
+.bottom-nav a.is-active svg { animation: nav-pop .4s var(--spring); }
+@keyframes nav-pop { 40% { transform: translateY(-3px) scale(1.15); } }
+.app-main { padding-bottom: 120px; }
+.support-fab { bottom: 96px; }
+.support-panel { bottom: 164px; }
+@media (min-width: 980px) { .support-fab { bottom: 24px; } .support-panel { bottom: 92px; } }
+
+/* overlays: modal, menus, toasts */
+.modal-backdrop { background: rgba(7, 42, 45, .32); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.modal { background: var(--glass-strong); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); border: 1px solid var(--glass-edge); animation: modal-in .32s var(--spring); }
+.modal-head, .modal-foot { background: rgba(255, 255, 255, .7); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+@keyframes modal-in { from { opacity: 0; transform: translateY(18px) scale(.96); } }
+.pop, .cmd-menu { background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-color: var(--glass-edge); }
+.toast { background: rgba(20, 33, 43, .88); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.toast.success { background: rgba(15, 81, 50, .9); } .toast.error { background: rgba(127, 29, 29, .9); }
+.support-panel { background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-color: var(--glass-edge); }
+.support-panel .sp-body { background: transparent; }
+
+/* coloured hero cards: tinted glass with a light sweep */
+.welcome, .wallet-hero { background: linear-gradient(135deg, rgba(11, 59, 63, .86), rgba(20, 106, 112, .74));
+  -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6); border: 1px solid rgba(255, 255, 255, .22); }
+.welcome::before, .wallet-hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .16) 45%, transparent 60%); background-size: 250% 100%;
+  animation: sheen 7s ease-in-out infinite; }
+.wallet-hero { position: relative; overflow: hidden; }
+@keyframes sheen { 0%, 55% { background-position: 130% 0; } 100% { background-position: -30% 0; } }
+.welcome, .wallet-hero, .instapay-box, .band { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 16px 40px rgba(11, 59, 63, .2); }
+.stat .stat-icon, .wallet-strip .stat-icon { background: rgba(255, 255, 255, .7); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .8); }
+.welcome .code-chip, .instapay-box .copy-row { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, .14); }
+
+/* ---------- small, meaningful motion ---------- */
+/* press feedback: everything you can tap gives way a little */
+.btn, .wd-hit, .bottom-nav a, .seg label, .cart-btn, .support-fab { transition: transform .16s var(--ease), box-shadow .2s, background .2s, filter .2s; }
+.btn:active:not([disabled]), .wd-hit:active, .seg label:active, .cart-btn:active { transform: scale(.97); }
+.bottom-nav a:active { transform: scale(.92); }
+.support-fab:active { transform: scale(.94); }
+
+/* clickable cards lift on hover and sink on press */
+a.card, .activity-card, .wallet-strip, .order-card { transition: transform .25s var(--ease), box-shadow .25s var(--ease); }
+a.card:hover, .wallet-strip:hover { transform: translateY(-2px); box-shadow: var(--glass-shadow-hover); text-decoration: none; }
+a.card:active, .activity-card:active, .wallet-strip:active { transform: scale(.985); }
+
+/* lists reveal one after another when a page opens */
+.grid > .card, .grid > .activity-card, .grid > a.card { animation: rise .45s var(--ease) both; }
+.grid > :nth-child(2) { animation-delay: 50ms; } .grid > :nth-child(3) { animation-delay: 100ms; }
+.grid > :nth-child(4) { animation-delay: 150ms; } .grid > :nth-child(5) { animation-delay: 200ms; }
+.grid > :nth-child(n+6) { animation-delay: 240ms; }
+.wallet-tx, .queue-item, .wd-hit { animation: rise .35s var(--ease) both; }
+
+/* status badges settle in; new counts pop */
+.cart-btn .count, .rail-badge, .bell-dot, .support-fab .dot { animation: nav-pop .45s var(--spring); }
+
+/* phones: a little less blur keeps scrolling smooth */
+@media (max-width: 760px) {
+  :root { --glass-blur: blur(14px) saturate(1.5); }
+  body:not(.print-page)::before, body:not(.print-page)::after { filter: blur(40px); }
+}
+
+/* browsers without backdrop-filter: solid, readable surfaces */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card, .activity-card, .how-step, .wd-hit, .queue, .modal, .bottom-nav, .pop, .cmd-menu, .support-panel { background: #fff; }
+  .app-header { background: var(--nile-900); }
+}

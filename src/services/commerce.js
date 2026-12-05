@@ -1,8 +1,9 @@
 'use strict';
-const { Cart, Order, Payment, Team, Activity, ChildRegistration, Squad } = require('../models');
+const { Cart, Order, Payment, Team, Activity, ChildRegistration, Squad, WalletTransaction } = require('../models');
 const { getSettings, phaseAllows, nextOrderNumber, audit, realtime } = require('./core');
 const { purchaseBlock } = require('./catalog');
 const capacity = require('./capacity');
+const wallet = require('./wallet');
 const { httpError } = require('../utils/http');
 
 const LOCK_TTL_MS = 60 * 1000;
@@ -71,7 +72,7 @@ async function priceCart(cart, servant) {
  * Checkout → exactly ONE order with N items and ONE payment record for the full amount.
  * Idempotent per (servant, checkoutKey); a cart lock blocks parallel double-submits.
  */
-async function checkout(req, checkoutKey) {
+async function checkout(req, checkoutKey, { useWallet = false } = {}) {
   const servant = req.user;
   const existing = await Order.findOne({ servant: servant._id, checkoutKey });
   if (existing) return { order: existing, duplicate: true };
@@ -138,6 +139,18 @@ async function checkout(req, checkoutKey) {
     }
 
     const total = items.reduce((s, i) => s + i.subtotal, 0);
+    // pay as much as possible from the wallet (atomic: the balance must still cover it)
+    let walletUsed = 0;
+    let walletTx = null;
+    if (useWallet && total > 0) {
+      const want = Math.min(await wallet.balanceOf(servant._id), total);
+      if (want > 0) {
+        walletTx = await wallet.debit(servant._id, want, { kind: 'purchase', by: servant._id, note: 'دفع من طلب جديد' });
+        if (!walletTx) throw httpError(409, 'تغيّر رصيد المحفظة، حاول مرة أخرى', 'WALLET_CHANGED');
+        walletUsed = wallet.round(want);
+      }
+    }
+    const giveBack = () => walletTx && wallet.credit(servant._id, walletUsed, { kind: 'return', by: servant._id, note: 'إرجاع رصيد طلب لم يكتمل' });
     let order;
     try {
       order = await Order.create({
@@ -145,10 +158,12 @@ async function checkout(req, checkoutKey) {
         servant: servant._id,
         items,
         total,
+        walletUsed,
         reservationMode: settings.reservationMode,
         checkoutKey
       });
     } catch (e) {
+      await giveBack();
       if (e.code === 11000) {
         const dup = await Order.findOne({ servant: servant._id, checkoutKey });
         if (dup) {
@@ -161,10 +176,24 @@ async function checkout(req, checkoutKey) {
     }
     held.length = 0; // ownership of holds moved to the order
 
+    if (walletTx) await WalletTransaction.updateOne({ _id: walletTx._id }, { $set: { order: order._id, note: `دفع من الطلب ${order.orderNumber}` } });
+    const due = wallet.round(total - walletUsed); // what is left to transfer by InstaPay
+    const paidByWallet = walletUsed > 0 && due === 0;
+    const now = new Date();
     await Payment.create({
-      order: order._id, servant: servant._id, amount: total, status: 'awaiting_payment',
-      history: [{ action: 'created', by: servant._id, note: 'تم إنشاء الطلب' }]
+      order: order._id, servant: servant._id, amount: due, status: paidByWallet ? 'confirmed' : 'awaiting_payment',
+      reviewedAt: paidByWallet ? now : null,
+      history: [
+        { action: 'created', by: servant._id, note: walletUsed ? `تم إنشاء الطلب · ${walletUsed} ج.م من المحفظة` : 'تم إنشاء الطلب' },
+        ...(paidByWallet ? [{ action: 'confirmed', by: servant._id, at: now, note: 'مدفوع بالكامل من رصيد المحفظة' }] : [])
+      ]
     });
+    if (paidByWallet) {
+      // nothing to verify: the whole order was paid from the wallet
+      await Order.updateOne({ _id: order._id }, { $set: { paymentStatus: 'confirmed', confirmedAt: now } });
+      order.paymentStatus = 'confirmed';
+      try { await require('./squads').materializeSquads(order._id); } catch (e) { console.warn('[checkout] creating teams failed', e.message); }
+    }
     await Cart.updateOne({ _id: cart._id }, { $set: { items: [] } });
     await audit(req, 'order.create', 'Order', order._id, `طلب جديد ${order.orderNumber} بقيمة ${total}`, { items: items.length, total });
     return { order, duplicate: false };
@@ -175,7 +204,7 @@ async function checkout(req, checkoutKey) {
 }
 
 /** Cancels an order and releases its held seats. Confirmed orders with registrations cannot be cancelled. */
-async function cancelOrder(req, order, reason, { byStaff }) {
+async function cancelOrder(req, order, reason, { byStaff, refund = false }) {
   if (order.status === 'cancelled') throw httpError(409, 'الطلب ملغي بالفعل');
   if (!byStaff && !['awaiting_payment', 'rejected'].includes(order.paymentStatus)) {
     throw httpError(409, 'لا يمكن إلغاء طلب تم إرسال إثبات دفعه أو تأكيده. تواصل مع الدعم.');
@@ -200,6 +229,18 @@ async function cancelOrder(req, order, reason, { byStaff }) {
   }
   await Order.updateOne({ _id: order._id }, { $set: { 'items.$[].heldSeats': 0 } });
   await Payment.updateOne({ order: order._id }, { $push: { history: { action: 'cancelled', by: req.user._id, note: reason || '' } } });
+  // money paid from the wallet always goes back to the wallet
+  if (updated.walletUsed > 0) {
+    await wallet.credit(updated.servant, updated.walletUsed, { kind: 'return', order: order._id, by: req.user._id, note: `إرجاع رصيد المحفظة من الطلب الملغي ${order.orderNumber}` });
+  }
+  // staff may also refund the InstaPay money that was received, into the wallet
+  let refunded = 0;
+  if (byStaff && refund && updated.paymentStatus === 'confirmed') {
+    const fresh = await Order.findById(order._id).lean();
+    const amt = wallet.refundableOf(fresh);
+    if (amt > 0) { await wallet.refundOrder(req, fresh, amt, `استرداد الطلب الملغي ${order.orderNumber}`); refunded = amt; }
+  }
+  updated.refundedNow = refunded;
   await audit(req, 'order.cancel', 'Order', order._id, `إلغاء الطلب ${order.orderNumber}`, { reason, byStaff });
   realtime.toUser(order.servant, 'order:update', { orderId: order._id, status: 'cancelled' });
   return updated;

@@ -4,7 +4,8 @@
  * Every query is scoped to req.user._id (IDOR protection).
  */
 const express = require('express');
-const { Cart, Team, Activity, Order, Payment, Child, ChildRegistration, Squad } = require('../models');
+const { Cart, Team, Activity, Order, Payment, Child, ChildRegistration, Squad, WalletTransaction } = require('../models');
+const walletSvc = require('../services/wallet');
 const squadsSvc = require('../services/squads');
 const { asyncHandler, httpError } = require('../utils/http');
 const v = require('../utils/validate');
@@ -29,7 +30,17 @@ router.use(requireServant);
 /* ─────────────── Cart ─────────────── */
 router.get('/cart', asyncHandler(async (req, res) => {
   const cart = await commerce.getOrCreateCart(req.user._id);
-  res.json(await commerce.priceCart(cart, req.user));
+  res.json({ ...(await commerce.priceCart(cart, req.user)), walletBalance: await walletSvc.balanceOf(req.user._id) });
+}));
+
+/* ─────────────── Wallet ─────────────── */
+router.get('/wallet', asyncHandler(async (req, res) => {
+  const tx = await WalletTransaction.find({ servant: req.user._id }).sort({ createdAt: -1 }).limit(200)
+    .populate('order', 'orderNumber').lean();
+  res.json({
+    balance: await walletSvc.balanceOf(req.user._id),
+    transactions: tx.map((t) => ({ _id: t._id, amount: t.amount, kind: t.kind, note: t.note, balanceAfter: t.balanceAfter, createdAt: t.createdAt, order: t.order ? { _id: t.order._id, orderNumber: t.order.orderNumber } : null }))
+  });
 }));
 
 router.post('/cart/items', asyncHandler(async (req, res) => {
@@ -86,8 +97,8 @@ router.delete('/cart', asyncHandler(async (req, res) => {
 router.post('/checkout', asyncHandler(async (req, res) => {
   const key = v.str(req.body.checkoutKey, { max: 64 });
   if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw httpError(400, 'مفتاح الطلب غير صالح');
-  const { order, duplicate } = await commerce.checkout(req, key);
-  res.status(duplicate ? 200 : 201).json({ orderId: order._id, orderNumber: order.orderNumber, total: order.total, duplicate });
+  const { order, duplicate } = await commerce.checkout(req, key, { useWallet: v.bool(req.body.useWallet) });
+  res.status(duplicate ? 200 : 201).json({ orderId: order._id, orderNumber: order.orderNumber, total: order.total, walletUsed: order.walletUsed || 0, paymentStatus: order.paymentStatus, duplicate });
 }));
 
 router.get('/orders', asyncHandler(async (req, res) => {
@@ -95,7 +106,7 @@ router.get('/orders', asyncHandler(async (req, res) => {
   const payments = await Payment.find({ order: { $in: orders.map((o) => o._id) } }).select('order status rejectionReason submittedAt reviewedAt').lean();
   const pm = new Map(payments.map((p) => [String(p.order), p]));
   res.json(orders.map((o) => ({
-    _id: o._id, orderNumber: o.orderNumber, total: o.total, status: o.status, paymentStatus: o.paymentStatus,
+    _id: o._id, orderNumber: o.orderNumber, total: o.total, walletUsed: o.walletUsed || 0, refundedAmount: o.refundedAmount || 0, status: o.status, paymentStatus: o.paymentStatus,
     createdAt: o.createdAt, confirmedAt: o.confirmedAt,
     itemsCount: o.items.length,
     purchased: o.items.reduce((s, i) => s + i.quantity, 0),
@@ -118,7 +129,7 @@ router.get('/orders/:id', asyncHandler(async (req, res) => {
     payment: payment && {
       _id: payment._id, status: payment.status, amount: payment.amount, rejectionReason: payment.rejectionReason,
       submittedAt: payment.submittedAt, reviewedAt: payment.reviewedAt, attempts: payment.attempts, hasProof: !!payment.proof,
-      history: payment.history.map((h) => ({ action: h.action, at: h.at, note: h.action === 'rejected' ? h.note : '' }))
+      history: payment.history.map((h) => ({ action: h.action, at: h.at, note: ['rejected', 'adjusted'].includes(h.action) ? h.note : '' }))
     },
     instapay: {
       accountName: settings.instapay.accountName, address: settings.instapay.address, phone: settings.instapay.phone,
@@ -309,6 +320,7 @@ router.get('/overview', asyncHandler(async (req, res) => {
   const paidActs = new Set(orders.filter((o) => o.paymentStatus === 'confirmed').flatMap((o) => o.items.map((i) => String(i.activity))));
   res.json({
     servantCode: req.user.servantCode || '',
+    walletBalance: await walletSvc.balanceOf(req.user._id),
     activityCodes: acts.map((a) => ({
       activity: a.name, code: activityServantCode(req.user.servantCode, a.code), paid: paidActs.has(String(a._id))
     })),

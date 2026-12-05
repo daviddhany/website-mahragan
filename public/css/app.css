@@ -287,7 +287,7 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .steps li.done { color: var(--success); } .steps li.done::before { content: '✓'; background: var(--success); color: #fff; } .steps li.done::after { background: var(--success); }
 .steps li.current { color: var(--ink); } .steps li.current::before { background: var(--saffron-500); color: var(--nile-950); box-shadow: 0 0 0 5px var(--saffron-100); }
 .steps li.failed { color: var(--danger); } .steps li.failed::before { content: '!'; background: var(--danger); color: #fff; }
-.steps { padding: 0; margin: 0; }
+.steps { padding: 8px 6px 4px; margin: 0; } /* room for the current step ring (the row scrolls, so it clips) */
 
 /* ==========================================================================
    THEME: public site
@@ -808,3 +808,23 @@ body { max-width: 100%; }
 .phone-input .cc { display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--line); border-inline-end: 0;
   border-radius: 12px 0 0 12px; background: var(--line-2); font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .phone-input .input { border-radius: 0 12px 12px 0; flex: 1 1 auto; min-width: 0; text-align: left; letter-spacing: .04em; }
+
+/* Servant wallet */
+.wallet-strip { display: flex; align-items: center; gap: 14px; padding: 14px 18px; text-decoration: none; color: inherit; }
+.wallet-hero { background: linear-gradient(160deg, #064e3b, #0f766e); color: #fff; display: grid; gap: 10px; }
+.wallet-hero .tiny, .wallet-hero .small { color: #ccfbf1; }
+.wallet-tx { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line-2); }
+.wallet-tx-icon { width: 36px; height: 36px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; }
+.wallet-tx-icon.in { background: #dcfce7; color: #15803d; }
+.wallet-tx-icon.out { background: #fee2e2; color: #b91c1c; }
+.wallet-use { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--line-2); cursor: pointer; }
+.wallet-use input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+/* Staff wallet desk */
+.wd-hit { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fff); cursor: pointer; font: inherit; color: inherit; }
+.wd-hit:hover { border-color: var(--nile-300, #7dd3fc); background: var(--line-2); }
+.wd-card { padding: 14px 16px; border-radius: 14px; background: var(--line-2); }
+.seg { display: flex; flex-wrap: wrap; gap: 8px; }
+.seg label { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-weight: 600; }
+.seg label:has(input:checked) { background: var(--nile-700); color: #fff; border-color: var(--nile-700); }
+.seg label:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+.seg input { accent-color: currentColor; }

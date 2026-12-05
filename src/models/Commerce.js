@@ -52,6 +52,10 @@ const orderSchema = new Schema(
     servant: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     items: { type: [orderItemSchema], validate: (v) => v.length > 0 },
     total: { type: Number, required: true, min: 0 },
+    // part of the total paid from the servant's wallet at checkout (the rest is paid by InstaPay)
+    walletUsed: { type: Number, default: 0, min: 0 },
+    // money of this order already returned to the wallet as a refund (never more than was paid)
+    refundedAmount: { type: Number, default: 0, min: 0 },
     status: { type: String, enum: ['active', 'cancelled'], default: 'active', index: true },
     paymentStatus: { type: String, enum: ORDER_PAYMENT_STATUSES, default: 'awaiting_payment', index: true },
     reservationMode: { type: String, enum: ['hold_on_checkout', 'none'], default: 'none' },
@@ -69,7 +73,7 @@ orderSchema.index({ createdAt: -1 });
 /* ── Payment: exactly one per order (unique index on order) ─────────── */
 const paymentHistorySchema = new Schema(
   {
-    action: { type: String, enum: ['created', 'submitted', 'confirmed', 'rejected', 'cancelled'], required: true },
+    action: { type: String, enum: ['created', 'submitted', 'confirmed', 'rejected', 'cancelled', 'adjusted'], required: true },
     by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     at: { type: Date, default: Date.now },
     note: { type: String, default: '' },
@@ -97,6 +101,22 @@ const paymentSchema = new Schema(
   { timestamps: true }
 );
 
+/* ── Wallet ledger: every change of a servant's wallet balance ─────── */
+const walletTxSchema = new Schema(
+  {
+    servant: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    // + money in (refund, credit, return of wallet money from a cancelled order) / − money out (purchase)
+    amount: { type: Number, required: true },
+    kind: { type: String, enum: ['refund', 'credit', 'purchase', 'return'], required: true },
+    order: { type: Schema.Types.ObjectId, ref: 'Order', default: null, index: true },
+    by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    note: { type: String, default: '', maxlength: 300 },
+    balanceAfter: { type: Number, required: true }
+  },
+  { timestamps: true }
+);
+walletTxSchema.index({ servant: 1, createdAt: -1 });
+
 /* ── Atomic counters (order numbers) ────────────────────────────────── */
 const counterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
@@ -104,4 +124,5 @@ const Cart = mongoose.model('Cart', cartSchema);
 const Order = mongoose.model('Order', orderSchema);
 const Payment = mongoose.model('Payment', paymentSchema);
 const Counter = mongoose.model('Counter', counterSchema);
-module.exports = { Cart, Order, Payment, Counter, ORDER_PAYMENT_STATUSES };
+const WalletTransaction = mongoose.model('WalletTransaction', walletTxSchema);
+module.exports = { Cart, Order, Payment, Counter, WalletTransaction, ORDER_PAYMENT_STATUSES };

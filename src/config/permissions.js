@@ -12,6 +12,7 @@ const PERMISSIONS = {
   'orders.manage': 'إلغاء الطلبات وإدارتها',
   'payments.view': 'عرض المدفوعات وسجل المراجعة',
   'payments.review': 'تأكيد / رفض المدفوعات',
+  'wallet.manage': 'محافظ الخدام: استرداد المبالغ وإضافة الرصيد',
   'registrations.view': 'عرض تسجيلات المخدومين',
   'registrations.manage': 'تعديل تسجيلات المخدومين',
   'servants.view': 'عرض الخدام',
@@ -33,13 +34,13 @@ const DEFAULT_ROLES = [
   {
     key: 'admin', name: 'مسؤول', isSystem: true, isStaff: true,
     permissions: ['dashboard.view', 'activities.manage', 'pricing.manage', 'capacity.manage', 'orders.view',
-      'orders.manage', 'payments.view', 'payments.review', 'registrations.view', 'registrations.manage',
+      'orders.manage', 'payments.view', 'payments.review', 'wallet.manage', 'registrations.view', 'registrations.manage',
       'servants.view', 'servants.manage', 'geo.manage', 'support.handle', 'support.assign', 'reports.view',
       'reports.export', 'documents.view', 'settings.manage']
   },
   {
     key: 'secretary', name: 'سكرتارية (مراجعة المدفوعات)', isSystem: true, isStaff: true,
-    permissions: ['orders.view', 'payments.view', 'payments.review']
+    permissions: ['orders.view', 'payments.view', 'payments.review', 'wallet.manage']
   },
   {
     key: 'customer_service', name: 'خدمة العملاء', isSystem: true, isStaff: true,

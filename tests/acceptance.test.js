@@ -491,7 +491,7 @@ describe('Servants per church: one per school year per gender (3 + 3)', () => {
     assert.equal(res.status, 200);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
-    assert.deepEqual(wb.worksheets.map((w) => w.name), ['ملخص', 'الكنائس', 'الخدام', 'الطلبات', 'المدفوعات', 'تسجيلات المخدومين', 'الفرق المشاركة', 'المخدومين', 'سعة الفرق']);
+    assert.deepEqual(wb.worksheets.map((w) => w.name), ['ملخص', 'الكنائس', 'الخدام', 'الطلبات', 'المدفوعات', 'حركات المحافظ', 'تسجيلات المخدومين', 'الفرق المشاركة', 'المخدومين', 'سعة الفرق']);
     const regs = wb.getWorksheet('تسجيلات المخدومين');
     assert.equal(regs.rowCount - 1, await M.ChildRegistration.countDocuments({ status: 'registered' }));
     assert.equal(wb.getWorksheet('الخدام').rowCount - 1, await M.User.countDocuments({ role: 'servant' }));
@@ -631,6 +631,162 @@ describe('Sign-in, phone, names and servant codes', () => {
     await M.User.updateOne({ email: 'girgis@test.example' }, { $set: { servantCode: 'W03-007' } });
     await require('../src/services/codes').recodeServants();
     assert.match((await M.User.findOne({ email: 'girgis@test.example' }).lean()).servantCode, /^W03-2M-\d{2}$/);
+  });
+});
+
+describe('Servant wallet (refunds and credits)', () => {
+  test('staff refund / credit by servant code, caps, wallet checkout (partial + full), cancel returns money, race-safe, permissions', async () => {
+    const s = await newServant();
+    const me = (await s.get('/api/auth/me')).data.user;
+    const sid = String(me._id);
+    assert.equal((await s.get('/api/me/wallet')).data.balance, 0);
+
+    // a paid order of 2 × 60 = 120
+    const orderId = await buyAndConfirm(s, [[ids.teamC, 2]]);
+
+    // find by code (secretary)
+    const found = must(await ctx.secretary.get(`/api/admin/wallet/search?q=${encodeURIComponent(me.servantCode)}`), 'search');
+    assert.equal(String(found[0]._id), sid);
+    const det = must(await ctx.secretary.get(`/api/admin/wallet/${sid}`), 'detail');
+    assert.equal(det.orders.find((o) => String(o._id) === String(orderId)).refundable, 120);
+
+    // permissions: servant and customer service cannot touch wallets
+    assert.equal((await s.post(`/api/admin/wallet/${sid}`, { kind: 'credit', amount: 50, reason: 'hack' })).status, 403);
+    assert.equal((await ctx.cs.get(`/api/admin/wallet/${sid}`)).status, 403);
+
+    // refund caps: never more than paid
+    assert.equal((await ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'refund', orderId: String(orderId), amount: 121 })).status, 409);
+    must(await ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'refund', orderId: String(orderId), amount: 70, reason: 'إلغاء نشاط' }), 'refund 70');
+    // parallel refunds of the remaining 50: only one succeeds
+    const par = await Promise.all([1, 2, 3].map(() => ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'refund', orderId: String(orderId), amount: 50 })));
+    assert.equal(par.filter((r) => r.status === 201).length, 1, JSON.stringify(par.map((r) => r.status)));
+    assert.equal((await M.Order.findById(orderId)).refundedAmount, 120);
+    assert.equal((await s.get('/api/me/wallet')).data.balance, 120);
+
+    // credit needs a reason; amounts validated
+    assert.equal((await ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'credit', amount: 30 })).status, 400);
+    assert.equal((await ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'credit', amount: -5, reason: 'سبب' })).status, 400);
+    must(await ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'credit', amount: 30, reason: 'فرق سعر' }), 'credit');
+    const w = (await s.get('/api/me/wallet')).data;
+    assert.equal(w.balance, 150);
+    assert.deepEqual(w.transactions.map((t) => t.kind), ['credit', 'refund', 'refund']);
+    assert.ok(await M.AuditLog.exists({ action: 'wallet.credit' }));
+    assert.ok(await M.AuditLog.exists({ action: 'wallet.refund' }));
+
+    // partial wallet checkout: 3 × 60 = 180, wallet 150 → 30 left to transfer
+    assert.equal((await s.post('/api/me/cart/items', { teamId: String(ids.teamC), quantity: 3 })).status, 201);
+    assert.equal((await s.get('/api/me/cart')).data.walletBalance, 150);
+    const co = must(await s.post('/api/me/checkout', { checkoutKey: `w-${Date.now()}`, useWallet: true }), 'wallet checkout');
+    assert.equal(co.walletUsed, 150);
+    assert.equal(co.paymentStatus, 'awaiting_payment');
+    assert.equal((await M.Payment.findOne({ order: co.orderId })).amount, 30);
+    assert.equal((await s.get('/api/me/wallet')).data.balance, 0);
+
+    // servant cancels → wallet part comes back
+    must(await s.post(`/api/me/orders/${co.orderId}/cancel`), 'cancel');
+    assert.equal((await s.get('/api/me/wallet')).data.balance, 150);
+
+    // full wallet checkout: 2 × 60 = 120 ≤ 150 → confirmed immediately, no transfer
+    assert.equal((await s.post('/api/me/cart/items', { teamId: String(ids.teamC), quantity: 2 })).status, 201);
+    const full = must(await s.post('/api/me/checkout', { checkoutKey: `w2-${Date.now()}`, useWallet: true }), 'full wallet checkout');
+    assert.equal(full.walletUsed, 120);
+    assert.equal(full.paymentStatus, 'confirmed');
+    assert.equal((await M.Payment.findOne({ order: full.orderId })).status, 'confirmed');
+    assert.equal((await s.get('/api/me/wallet')).data.balance, 30);
+    const elig = (await s.get('/api/me/registration/eligible')).data.find((x) => String(x.orderId) === String(full.orderId));
+    assert.ok(elig && elig.eligible, 'registration open after a wallet-paid order');
+
+    // a wallet-paid order is not refundable twice: staff cancel with refund returns the wallet part only once
+    const r = must(await ctx.admin.post(`/api/admin/orders/${full.orderId}/cancel`, { reason: 'اختبار', refund: true }), 'staff cancel');
+    assert.equal(r.walletReturned, 120);
+    assert.equal(r.refunded, 0);
+    assert.equal((await s.get('/api/me/wallet')).data.balance, 150);
+
+    // staff cancel of an InstaPay-paid order with refund → whole amount to the wallet
+    const paidId = await buyAndConfirm(s, [[ids.teamU, 1]]);
+    const r2 = must(await ctx.admin.post(`/api/admin/orders/${paidId}/cancel`, { reason: 'اختبار', refund: true }), 'staff cancel 2');
+    assert.equal(r2.refunded, 10);
+    assert.equal((await s.get('/api/me/wallet')).data.balance, 160);
+    assert.equal((await ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'refund', orderId: String(paidId), amount: 1 })).status, 409);
+
+    // double-spend: two parallel checkouts with the wallet can never spend more than the balance
+    const s2 = await newServant();
+    const sid2 = String((await s2.get('/api/auth/me')).data.user._id);
+    must(await ctx.secretary.post(`/api/admin/wallet/${sid2}`, { kind: 'credit', amount: 60, reason: 'تعويض' }), 'credit 2');
+    assert.equal((await s2.post('/api/me/cart/items', { teamId: String(ids.teamC), quantity: 1 })).status, 201);
+    await Promise.all([1, 2, 3].map((i) => s2.post('/api/me/checkout', { checkoutKey: `race-${i}-${Date.now()}`, useWallet: true })));
+    const spent = await M.Order.aggregate([{ $match: { servant: new (require('mongoose').Types.ObjectId)(sid2) } }, { $group: { _id: null, w: { $sum: '$walletUsed' } } }]);
+    assert.ok((spent[0]?.w || 0) <= 60);
+    const bal = (await s2.get('/api/me/wallet')).data.balance;
+    assert.equal(bal + (spent[0]?.w || 0), 60, 'money is never created or lost');
+    assert.ok(bal >= 0);
+
+    // export
+    const x = await ctx.admin.get('/api/admin/export/wallet?format=csv', { raw: true });
+    assert.equal(x.status, 200);
+  });
+
+  test('reduce an order: bought 5 teams, needs 4 → 1 team refunded to the wallet; only unused units; unpaid orders just cost less', async () => {
+    const cat = await M.ActivityCategory.findOne({ name: 'فنون' });
+    const fd = new FormData();
+    fd.append('name', 'هوكي الفرق'); fd.append('code', 'HK'); fd.append('category', String(cat._id));
+    fd.append('participation', 'team'); fd.append('squadMin', '2'); fd.append('squadMax', '5');
+    const act = must(await ctx.admin.req('POST', '/api/admin/activities', fd), 'activity');
+    const div = must(await ctx.admin.post('/api/admin/teams', { activity: act._id, name: 'بنين', price: 500, capacity: 10, genderRule: 'male' }), 'division');
+
+    const s = await newServant();
+    const sid = String((await s.get('/api/auth/me')).data.user._id);
+    const orderId = await buyAndConfirm(s, [[div._id, 5]]);
+    let order = await M.Order.findById(orderId);
+    const itemId = String(order.items[0]._id);
+    assert.equal(await M.Squad.countDocuments({ orderItem: itemId }), 5);
+    assert.equal((await M.Team.findById(div._id)).registeredCount, 5);
+
+    // the wallet desk lists the item with 5 unused teams
+    const det = must(await ctx.secretary.get(`/api/admin/wallet/${sid}`), 'detail');
+    assert.equal(det.orders.find((o) => String(o._id) === String(orderId)).items[0].free, 5);
+
+    // servant / customer service cannot reduce
+    assert.equal((await s.post(`/api/admin/wallet/orders/${orderId}/reduce`, { itemId, by: 1 })).status, 403);
+    assert.equal((await ctx.cs.post(`/api/admin/wallet/orders/${orderId}/reduce`, { itemId, by: 1 })).status, 403);
+    // whole order → use cancel instead
+    assert.equal((await ctx.secretary.post(`/api/admin/wallet/orders/${orderId}/reduce`, { itemId, by: 5 })).data.code, 'USE_CANCEL');
+
+    // 5 → 4: one team's price back to the wallet, one empty team deleted, its place freed
+    const r = must(await ctx.secretary.post(`/api/admin/wallet/orders/${orderId}/reduce`, { itemId, by: 1, reason: 'محتاج 4 بس' }), 'reduce');
+    assert.equal(r.refunded, 500);
+    assert.equal(r.balance, 500);
+    order = await M.Order.findById(orderId);
+    assert.equal(order.total, 2000);
+    assert.equal(order.items[0].quantity, 4);
+    assert.equal(order.items[0].subtotal, 2000);
+    assert.equal(await M.Squad.countDocuments({ orderItem: itemId }), 4);
+    assert.equal((await M.Team.findById(div._id)).registeredCount, 4);
+    assert.ok(await M.AuditLog.exists({ action: 'order.reduce' }));
+    const w = (await s.get('/api/me/wallet')).data;
+    assert.equal(w.transactions[0].kind, 'refund');
+
+    // teams with members can't be removed
+    const left = await M.Squad.find({ orderItem: itemId }).sort({ number: 1 });
+    await M.Squad.updateMany({ _id: { $in: left.slice(0, 3).map((q) => q._id) } }, { $set: { memberCount: 2 } });
+    const used = await ctx.secretary.post(`/api/admin/wallet/orders/${orderId}/reduce`, { itemId, by: 2 });
+    assert.equal(used.status, 409);
+    assert.equal(used.data.code, 'UNITS_IN_USE');
+    // refunds never exceed what is left: a full refund then a reduction is refused
+    must(await ctx.secretary.post(`/api/admin/wallet/${sid}`, { kind: 'refund', orderId: String(orderId), amount: 2000 }), 'full refund');
+    assert.equal((await ctx.secretary.post(`/api/admin/wallet/orders/${orderId}/reduce`, { itemId, by: 1 })).data.code, 'REFUND_TOO_BIG');
+
+    // unpaid order (per-child places): the amount to transfer goes down, no refund
+    assert.equal((await s.post('/api/me/cart/items', { teamId: String(ids.teamC), quantity: 3 })).status, 201);
+    const co = must(await s.post('/api/me/checkout', { checkoutKey: `red-${Date.now()}` }), 'checkout');
+    const pitem = String((await M.Order.findById(co.orderId)).items[0]._id);
+    const r2 = must(await ctx.secretary.post(`/api/admin/wallet/orders/${co.orderId}/reduce`, { itemId: pitem, by: 1 }), 'reduce unpaid');
+    assert.equal(r2.refunded, 0);
+    assert.equal((await M.Payment.findOne({ order: co.orderId })).amount, 120);
+    // under payment review → refused until reviewed
+    const pf = new FormData(); pf.append('proof', PNG(), 'p.png');
+    assert.equal((await s.req('POST', `/api/me/orders/${co.orderId}/payment-proof`, pf)).status, 200);
+    assert.equal((await ctx.secretary.post(`/api/admin/wallet/orders/${co.orderId}/reduce`, { itemId: pitem, by: 1 })).data.code, 'PAYMENT_PENDING');
   });
 });
 

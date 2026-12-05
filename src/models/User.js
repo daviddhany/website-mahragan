@@ -20,6 +20,8 @@ const userSchema = new Schema(
     grade: { type: Number, enum: [1, 2, 3], default: undefined },
     // servants only: <districtCode><churchCode>-<serial in church>, e.g. "M02-007". Stable once issued.
     servantCode: { type: String, default: undefined },
+    // servants: money kept for them (refunds, credits). Only changed through services/wallet.js (atomic $inc).
+    walletBalance: { type: Number, default: 0, min: 0 },
     status: { type: String, enum: ['active', 'suspended', 'deactivated'], default: 'active', index: true },
     statusReason: { type: String, default: '' },
     // Bumped on suspension / password change → invalidates existing sessions.

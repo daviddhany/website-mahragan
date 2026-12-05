@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 const ExcelJS = require('exceljs');
-const { User, Order, Payment, ChildRegistration, Team, SupportConversation, Child, Church, Squad } = require('../../models');
+const { User, Order, Payment, ChildRegistration, Team, SupportConversation, Child, Church, Squad, WalletTransaction } = require('../../models');
 const { getSettings } = require('../../services/core');
 const { seatStatus, GRADES } = require('../../services/churchSeats');
 const { asyncHandler, httpError } = require('../../utils/http');
@@ -113,7 +113,14 @@ router.get('/reports', requirePerm('reports.view'), asyncHandler(async (req, res
 /* ─────────────── Exports (CSV / Excel) ─────────────── */
 const fmtDate = (d) => (d ? new Date(d).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo' }) : '');
 
+const WALLET_KIND = { refund: 'استرداد', credit: 'إضافة رصيد', purchase: 'دفع طلب', return: 'إرجاع من طلب ملغي' };
 const DATASETS = {
+  wallet: {
+    title: 'حركات المحافظ',
+    columns: ['التاريخ', 'كود الخادم', 'الخادم', 'النوع', 'المبلغ', 'الرصيد بعدها', 'الطلب', 'بواسطة', 'ملاحظة'],
+    rows: async () => (await WalletTransaction.find().sort({ createdAt: -1 }).populate('servant', 'fullName servantCode').populate('order', 'orderNumber').populate('by', 'fullName').lean())
+      .map((t) => [fmtDate(t.createdAt), t.servant ? t.servant.servantCode || '' : '', t.servant ? t.servant.fullName : '', WALLET_KIND[t.kind] || t.kind, t.amount, t.balanceAfter, t.order ? t.order.orderNumber : '', t.by ? t.by.fullName : '', t.note])
+  },
   servants: {
     title: 'الخدام',
     columns: ['كود الخادم', 'الاسم', 'البريد الإلكتروني', 'الموبايل', 'النوع', 'الصف الذي يخدمه', 'المنطقة', 'الكنيسة', 'الحالة', 'تاريخ التسجيل'],
@@ -265,7 +272,7 @@ router.get('/export/all', requirePerm('reports.export'), asyncHandler(async (req
   wb.created = new Date();
   addSheet(wb, 'ملخص', ['البند', 'القيمة'], clean(await summaryRows()));
   let total = 0;
-  for (const key of ['churches', 'servants', 'orders', 'payments', 'registrations', 'squads', 'children', 'capacity']) {
+  for (const key of ['churches', 'servants', 'orders', 'payments', 'wallet', 'registrations', 'squads', 'children', 'capacity']) {
     const ds = DATASETS[key];
     const rows = clean(await ds.rows());
     total += rows.length;

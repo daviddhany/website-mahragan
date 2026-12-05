@@ -1,6 +1,7 @@
 // Secretary desk: fast one-payment-per-order verification.
 import { enforceAccountGate, accountModal } from './core.js';
 import { bindPill } from './motion.js';
+import { openWalletDesk, canManageWallet } from './wallet-staff.js';
 import { html, mount, $, $$, api, qs, icon, getMe, logout, toast, toastError, confirmDialog, withLoading, money, num, date, ago, payBadge, PAY, empty, loader, debounce, getSocket, phone } from './core.js';
 
 const state = { status: 'pending_verification', q: '', items: [], current: null, counts: {} };
@@ -58,18 +59,21 @@ async function open(id) {
       <div class="stack">
         <div class="card card-pad">
           <div class="row-between"><span class="label">المبلغ المطلوب</span><span class="amount-check" style="font-family:var(--font-display);font-size:1.7rem;font-weight:700;color:var(--nile-700)">${money(p.amount)}</span></div>
-          <div class="small muted">تأكد أن المبلغ في الإيصال = إجمالي الطلب كاملاً (دفعة واحدة لكل العناصر).</div>
+          <div class="small muted">${o.walletUsed ? `تأكد أن المبلغ في الإيصال = المطلوب بعد خصم ${num(o.walletUsed)} ج.م من محفظة الخادم.` : 'تأكد أن المبلغ في الإيصال = إجمالي الطلب كاملاً (دفعة واحدة لكل العناصر).'}</div>
           ${p.senderName || p.senderReference ? html`<hr class="divider"><dl class="kv"><dt>اسم المحوِّل</dt><dd>${p.senderName || '—'}</dd><dt>مرجع العملية</dt><dd class="num">${p.senderReference || '—'}</dd></dl>` : ''}
         </div>
         <div class="card card-pad"><h3>الخادم</h3>
-          <dl class="kv"><dt>الاسم</dt><dd>${s.fullName}</dd><dt>كود الخادم</dt><dd><b class="code-tag">${s.servantCode || '—'}</b></dd><dt>الموبايل</dt><dd>${phone(s.phone)}</dd><dt>الكنيسة</dt><dd>${s.church?.name || '—'}</dd><dt>المنطقة</dt><dd>${s.district?.name || '—'}</dd></dl></div>
+          <dl class="kv"><dt>الاسم</dt><dd>${s.fullName}</dd><dt>كود الخادم</dt><dd><b class="code-tag">${s.servantCode || '—'}</b></dd><dt>الموبايل</dt><dd>${phone(s.phone)}</dd><dt>الكنيسة</dt><dd>${s.church?.name || '—'}</dd><dt>المنطقة</dt><dd>${s.district?.name || '—'}</dd></dl>
+          ${canManageWallet(me) ? html`<button class="btn btn-soft btn-sm" id="open-wallet" style="margin-top:8px">${icon('wallet')} محفظة الخادم / استرداد</button>` : ''}</div>
         <div class="card"><div class="card-head"><h3>تفاصيل الطلب</h3><span class="small muted"><span class="num">${o.items.length}</span> عناصر</span></div>
           <table class="table"><tbody>${o.items.map((i) => html`<tr><td><b>${i.activityName}</b><div class="tiny muted">${i.teamName}</div></td><td class="num">× ${i.quantity}</td><td>${money(i.subtotal)}</td></tr>`)}
-          <tr><td colspan="2"><b>الإجمالي</b></td><td><b>${money(o.total)}</b></td></tr></tbody></table></div>
+          <tr><td colspan="2"><b>الإجمالي</b></td><td><b>${money(o.total)}</b></td></tr>
+          ${o.walletUsed ? html`<tr><td colspan="2">${icon('wallet')} مدفوع من المحفظة</td><td>− ${money(o.walletUsed)}</td></tr><tr><td colspan="2"><b>المطلوب بالتحويل</b></td><td><b>${money(p.amount)}</b></td></tr>` : ''}
+          ${o.refundedAmount ? html`<tr><td colspan="2">مسترد إلى المحفظة</td><td>${money(o.refundedAmount)}</td></tr>` : ''}</tbody></table></div>
         <div class="card card-pad"><h3>سجل المراجعة</h3>
           <ul class="history-list">${p.history.slice().reverse().map((h, ri) => {
             const idx = p.history.length - 1 - ri;
-            return html`<li class="${h.action}"><div><b>${{ created: 'إنشاء الطلب', submitted: 'إرسال إثبات', confirmed: 'تأكيد', rejected: 'رفض', cancelled: 'إلغاء' }[h.action]}</b>
+            return html`<li class="${h.action}"><div><b>${{ created: 'إنشاء الطلب', submitted: 'إرسال إثبات', confirmed: 'تأكيد', rejected: 'رفض', cancelled: 'إلغاء', adjusted: 'تعديل الكمية' }[h.action]}</b>
               <span class="tiny muted">${date(h.at, true)}${h.by ? ` · ${h.by.fullName}` : ''}</span>
               ${h.note ? html`<div class="small">${h.note}</div>` : ''}
               ${h.hasProof ? html`<a class="tiny" href="${proofUrl}?h=${idx}" target="_blank" rel="noopener">${icon('file')} الإثبات المرفوع</a>` : ''}</div></li>`;
@@ -82,6 +86,7 @@ async function open(id) {
       <button class="btn btn-success btn-lg" id="confirm">${icon('check')} تأكيد الدفع <span class="kbd">C</span></button>
     </div>` : p.status !== 'pending_verification' && p.reviewedBy ? html`<div class="panel-note ${p.status === 'confirmed' ? 'success' : 'danger'}">${icon(p.status === 'confirmed' ? 'check' : 'x')}<span>${p.status === 'confirmed' ? 'تم التأكيد' : 'تم الرفض'} بواسطة ${p.reviewedBy.fullName} · ${date(p.reviewedAt, true)}${p.rejectionReason ? ` — ${p.rejectionReason}` : ''}</span></div>` : ''}`);
   $('#proof-img')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('zoomed'));
+  $('#open-wallet')?.addEventListener('click', () => openWalletDesk({ servantId: s._id }));
   $('#confirm')?.addEventListener('click', () => decide('confirm'));
   $('#reject')?.addEventListener('click', () => decide('reject'));
 }
@@ -118,9 +123,10 @@ async function decide(kind) {
   enforceAccountGate(me);
   $('#hint').innerHTML = html`اختصارات: <span class="kbd">C</span> تأكيد · <span class="kbd">R</span> رفض · <span class="kbd">J</span>/<span class="kbd">K</span> التالي/السابق`.s;
   const isAdmin = me.isStaff && me.permissions.some((p) => p === '*' || p === 'dashboard.view' || p === 'orders.manage');
-  mount('#top-links', html`${isAdmin ? html`<a class="btn btn-sm" href="/admin">${icon('grid')} لوحة الإدارة</a>` : ''}<button class="btn btn-sm btn-ghost" id="my-account">${icon('shield')} حسابي</button><button class="btn btn-sm btn-ghost" id="logout">${icon('logout')} خروج</button>`);
+  mount('#top-links', html`${canManageWallet(me) ? html`<button class="btn btn-sm btn-primary" id="wallet-desk">${icon('wallet')} المحافظ والاسترداد</button>` : ''}${isAdmin ? html`<a class="btn btn-sm" href="/admin">${icon('grid')} لوحة الإدارة</a>` : ''}<button class="btn btn-sm btn-ghost" id="my-account">${icon('shield')} حسابي</button><button class="btn btn-sm btn-ghost" id="logout">${icon('logout')} خروج</button>`);
   $('#logout').addEventListener('click', logout);
   $('#my-account').addEventListener('click', () => accountModal());
+  $('#wallet-desk')?.addEventListener('click', () => openWalletDesk());
 
   $('#tabs').addEventListener('click', (e) => {
     const t = e.target.closest('[data-tab]');

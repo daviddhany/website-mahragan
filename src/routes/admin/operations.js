@@ -65,8 +65,10 @@ router.post('/orders/:id/cancel', requirePerm('orders.manage'), asyncHandler(asy
   if (!order) throw httpError(404, 'الطلب غير موجود');
   const reason = v.str(req.body.reason, { max: 300 });
   if (reason.length < 3) throw httpError(400, 'سبب الإلغاء مطلوب');
-  await commerce.cancelOrder(req, order, reason, { byStaff: true });
-  res.json({ ok: true });
+  // refund: also return the InstaPay money that was received to the servant's wallet (needs wallet.manage)
+  const refund = v.bool(req.body.refund) && can(req, 'wallet.manage');
+  const r = await commerce.cancelOrder(req, order, reason, { byStaff: true, refund });
+  res.json({ ok: true, refunded: r.refundedNow || 0, walletReturned: r.walletUsed || 0 });
 }));
 
 /* ─────────────── Payments (secretary queue) ─────────────── */

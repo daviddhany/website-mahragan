@@ -175,7 +175,9 @@ export function confirmDialog({ title, message = '', confirmText = 'تأكيد',
       title,
       body: html`<p class="muted" style="margin:0 0 ${input ? '14px' : '0'}">${message}</p>
         ${input ? html`<div class="field"><label for="cd-in">${input.label}</label>
-          <textarea id="cd-in" class="input" rows="3" placeholder="${input.placeholder || ''}"></textarea>
+          ${input.type === 'number'
+            ? html`<input id="cd-in" class="input num" type="number" inputmode="numeric" min="1" step="1" dir="ltr" value="${input.value || ''}" placeholder="${input.placeholder || ''}">`
+            : html`<textarea id="cd-in" class="input" rows="3" placeholder="${input.placeholder || ''}"></textarea>`}
           <span class="error-text" id="cd-err"></span></div>` : ''}`,
       foot: html`<button class="btn btn-ghost" data-close>إلغاء</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cd-ok">${confirmText}</button>`,
       onClose: () => { if (!done) resolve(false); }
@@ -183,7 +185,8 @@ export function confirmDialog({ title, message = '', confirmText = 'تأكيد',
     m.$('#cd-ok').addEventListener('click', () => {
       if (input) {
         const v = m.$('#cd-in').value.trim();
-        if (input.required && v.length < (input.min || 3)) { m.$('#cd-err').textContent = input.error || 'هذا الحقل مطلوب'; m.$('#cd-in').classList.add('is-invalid'); return; }
+        const bad = input.type === 'number' ? !(Number.isInteger(Number(v)) && Number(v) >= 1) : v.length < (input.min || 3);
+        if (input.required && bad) { m.$('#cd-err').textContent = input.error || 'هذا الحقل مطلوب'; m.$('#cd-in').classList.add('is-invalid'); return; }
         done = true; m.close(); resolve(v);
       } else { done = true; m.close(); resolve(true); }
     });
