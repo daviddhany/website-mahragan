@@ -1,0 +1,10 @@
+# Only the app is deployed: no local data, secrets, tests or the old code.
+.env
+.env.*
+!.env.example
+.test-db
+storage
+simulation-output
+legacy
+tests
+node_modules

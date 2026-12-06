@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="شعار المهرجان">
+  <rect width="64" height="64" rx="16" fill="#0F5257"/>
+  <path d="M32 9 L36 15 L28 15 Z" fill="#F2A541"/>
+  <path d="M14 18 L28 15 L28 18 Z M50 18 L36 15 L36 18 Z" fill="#F2A541" opacity=".55"/>
+  <rect x="27" y="15" width="10" height="6" rx="1.5" fill="#FBF8F3"/>
+  <path d="M27.5 21 H36.5 L39 49 H25 Z" fill="#FBF8F3"/>
+  <path d="M26.6 30 H37.4 L37.8 35 H26.2 Z M25.8 40 H38.2 L38.6 44 H25.4 Z" fill="#0F5257" opacity=".35"/>
+  <path d="M12 52 C20 48 26 54 32 50 C38 46 44 54 52 50" stroke="#F2A541" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>
