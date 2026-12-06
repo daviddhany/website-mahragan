@@ -2,7 +2,7 @@
 /**
  * Idempotent seed.
  *   npm run seed       → roles, settings, the Alexandria districts and their Coptic Orthodox churches
- *                        (src/data/alexandriaChurches.js), the first super admin (from .env)
+ *                        (src/data/officialChurches.js), the first super admin (from .env)
  *   npm run seed:demo  → + demo categories, activities, teams and demo staff accounts
  */
 const bcrypt = require('bcryptjs');
@@ -12,7 +12,7 @@ const { ensureDefaultRoles, getSettings } = require('../src/services/core');
 const { User, District, Church, ActivityCategory, Activity, Team, SystemSettings } = require('../src/models');
 
 // districts (with codes) and their churches – all editable later from the admin (المناطق والكنائس)
-const { DISTRICT_CHURCHES, churchLabel } = require('../src/data/alexandriaChurches');
+const { SECTORS, OFFICIAL_CHURCHES, officialLabel } = require('../src/data/officialChurches');
 
 async function upsertUser({ fullName, phone, email, role, password, mustChangePassword = false }) {
   const exists = await User.findOne({ phone });
@@ -26,13 +26,14 @@ async function seedBase() {
   await getSettings(true);
   // only inserts, never overwrites: admin edits (names, codes, limits, active flags) are kept on re-seed
   let added = 0;
-  for (const [i, { district: name, code, isActive, churches }] of DISTRICT_CHURCHES.entries()) {
-    await District.updateOne({ name }, { $setOnInsert: { name, sortOrder: i + 1, isActive } }, { upsert: true });
+  for (const [i, { name, code }] of SECTORS.entries()) {
+    await District.updateOne({ name }, { $setOnInsert: { name, sortOrder: i + 1, isActive: true } }, { upsert: true });
     if (!(await District.exists({ code }))) await District.updateOne({ name, code: { $exists: false } }, { $set: { code } });
     const d = await District.findOne({ name });
-    for (const entry of churches) {
-      const label = churchLabel(entry);
-      const r = await Church.updateOne({ district: d._id, name: label }, { $setOnInsert: { district: d._id, name: label } }, { upsert: true });
+    for (const row of OFFICIAL_CHURCHES[code]) {
+      const label = officialLabel(row);
+      const set = (await Church.exists({ district: d._id, code: row[0] })) ? {} : { code: row[0] };
+      const r = await Church.updateOne({ district: d._id, name: label }, { $setOnInsert: { district: d._id, name: label, ...set } }, { upsert: true });
       added += r.upsertedCount;
     }
   }

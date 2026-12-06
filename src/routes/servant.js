@@ -4,7 +4,7 @@
  * Every query is scoped to req.user._id (IDOR protection).
  */
 const express = require('express');
-const { Cart, Team, Activity, Order, Payment, Child, ChildRegistration, Squad, WalletTransaction } = require('../models');
+const { Cart, Team, Activity, Order, Payment, Child, ChildRegistration, Squad, WalletTransaction, Church } = require('../models');
 const walletSvc = require('../services/wallet');
 const squadsSvc = require('../services/squads');
 const { asyncHandler, httpError } = require('../utils/http');
@@ -320,6 +320,8 @@ router.get('/overview', asyncHandler(async (req, res) => {
   const paidActs = new Set(orders.filter((o) => o.paymentStatus === 'confirmed').flatMap((o) => o.items.map((i) => String(i.activity))));
   res.json({
     servantCode: req.user.servantCode || '',
+    // the servant's church is no longer on the official list → ask them to pick it again
+    churchRetired: !!req.user.church && !(await Church.exists({ _id: req.user.church, isActive: true })),
     walletBalance: await walletSvc.balanceOf(req.user._id),
     activityCodes: acts.map((a) => ({
       activity: a.name, code: activityServantCode(req.user.servantCode, a.code), paid: paidActs.has(String(a._id))

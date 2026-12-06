@@ -57,6 +57,8 @@ async function overview() {
         <a class="btn" style="--b-bg:rgba(255,255,255,.12);--b-fg:#fff;--b-bd:transparent" href="#/register">${icon('child')} سجّل مخدوميك</a>
       </div>
     </section>
+    ${o.churchRetired ? html`<div class="panel-note warn" role="status" style="margin-top:14px">${icon('alert')} كنيستك لم تعد ضمن قائمة كنائس الإيبارشية الرسمية.
+      <a href="#/profile"><b>اختر كنيستك من القائمة الجديدة</b></a> وسيصلك كود خادم جديد.</div>` : ''}
 
     ${o.actionNeeded.length ? html`<div class="card card-pad" style="margin-top:18px;border-color:var(--saffron-200);background:var(--saffron-100)">
       <div class="row-between"><div><b>${icon('alert')} طلبات تحتاج إجراء منك</b><div class="small muted">ادفع أو أعد رفع إثبات الدفع لتفعيل التسجيل</div></div></div>
@@ -578,7 +580,7 @@ async function profile() {
         <div class="field"><label>البريد الإلكتروني (للدخول)</label><input class="input" type="email" name="email" value="${me.email || ''}" dir="ltr" autocomplete="email" required></div>
         <div class="field"><label>رقم الموبايل</label>${phoneInput({ value: me.phone, required: true })}</div>
         <div class="field"><label>المنطقة</label><select class="input" id="pf-d"></select></div>
-        <div class="field"><label>الكنيسة</label><select class="input" name="church" id="pf-c"></select></div>
+        <div class="field"><label>الكنيسة</label><select class="input" name="church" id="pf-c" required></select></div>
         <button class="btn btn-primary" type="submit">حفظ البيانات</button>
       </form>
       <form class="card card-pad stack" id="pw">
@@ -595,7 +597,8 @@ async function profile() {
   dSel.innerHTML = districts.map((d) => html`<option value="${d._id}" ${String(d._id) === String(me.district) ? 'selected' : ''}>${d.name}</option>`.s).join('');
   const loadChurches = async () => {
     const cs = await api.get(`/api/public/districts/${dSel.value}/churches`);
-    cSel.innerHTML = cs.map((c) => {
+    const listed = cs.some((c) => String(c._id) === String(me.church));
+    cSel.innerHTML = (listed ? '' : '<option value="" selected disabled>— اختر كنيستك —</option>') + cs.map((c) => {
       const mine = String(c._id) === String(me.church);
       const full = !mine && (me.grade ? !(c.free && c.free[me.gender] || []).includes(me.grade) : c.full && c.full[me.gender]);
       return html`<option value="${c._id}" ${mine ? 'selected' : ''} ${full ? 'disabled' : ''}>${c.name}${full ? ' — صفك مكتمل فيها' : ''}</option>`.s;

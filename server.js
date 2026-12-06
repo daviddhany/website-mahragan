@@ -20,6 +20,7 @@ async function boot() {
   if (issued) console.log(`✓ Issued ${issued} missing servant code(s)`);
   const split = await require('./src/services/migrations').splitMixedTeams();
   if (split) console.log(`✓ Split ${split} mixed (boys + girls) team(s) into separate boys / girls teams`);
+  await require('./src/services/officialChurches').syncOfficialChurches(); // one time: official sectors + church numbers
   await require('./src/services/churchSeats').recountSeats();
   const grouped = await require('./src/services/squads').autoAssignSquads();
   if (grouped) console.log(`✓ Grouped ${grouped} registration(s) into participating teams`);

@@ -199,6 +199,8 @@ router.patch('/me', requireAuth, asyncHandler(async (req, res) => {
     update.district = church.district;
   }
   const movingChurch = update.church && String(update.church) !== String(req.user.church);
+  // leaving a church that is no longer on the official list → new servant code for the new church
+  const recode = movingChurch && req.user.servantCode && !(await Church.exists({ _id: req.user.church, isActive: true }));
   if (movingChurch) await seats.takeSeat(update.church, req.user.gender, req.user.grade);
   try {
     await User.updateOne({ _id: req.user._id }, { $set: update });
@@ -207,6 +209,10 @@ router.patch('/me', requireAuth, asyncHandler(async (req, res) => {
     throw e;
   }
   if (movingChurch) await seats.releaseSeat(req.user.church, req.user.gender, req.user.grade);
+  if (recode) {
+    await User.updateOne({ _id: req.user._id }, { $unset: { servantCode: 1 } });
+    await assignServantCode(req.user._id);
+  }
   res.json({ ok: true });
 }));
 

@@ -826,3 +826,51 @@ describe('Security', () => {
     assert.ok(rep.data.revenue.confirmed > 0);
   });
 });
+
+// runs last: the sync replaces the test districts with the 4 official sectors
+describe('Official churches list (Patriarchate numbers)', () => {
+  test('existing churches are matched, renamed and renumbered; servants get new codes; old ones are switched off', async () => {
+    const { syncOfficialChurches } = require('../src/services/officialChurches');
+    const east = await M.District.findById(ids.district);
+    const agami = await M.District.create({ name: 'العجمي', code: 'A' });
+    const gian = await M.Church.create({ name: 'كنيسة السيدة العذراء مريم وماريوحنا الحبيب – جناكليس', district: east._id });
+    const bitash = await M.Church.create({ name: 'كنيسة السيدة العذراء مريم ومارمرقس الرسول – البيطاش', district: agami._id });
+    const gone = await M.Church.create({ name: 'كنيسة الشهيد العظيم مارمينا – كينج مريوط', district: agami._id });
+    const reg = async (church, district) => {
+      const c = new Client(ctx.base);
+      must(await c.post('/api/auth/register', { fullName: 'مينا جرجس عبد المسيح', phone: nextPhone(), gender: 'male', grade: 2, district: String(district), church: String(church), password: 'Servant123', confirmPassword: 'Servant123' }), 'register');
+      return c;
+    };
+    const s1 = await reg(gian._id, east._id); const s2 = await reg(bitash._id, agami._id); const s3 = await reg(gone._id, agami._id);
+    const id3 = (await s3.get('/api/auth/me')).data.user._id;
+
+    const r = await syncOfficialChurches({ force: true, log: () => {} });
+    assert.ok(r.created > 80);
+    // sectors: 4 official ones active, العجمي switched off
+    const active = await M.District.find({ isActive: true }).sort({ sortOrder: 1 }).lean();
+    assert.deepEqual(active.map((d) => d.code), ['C', 'E', 'M', 'W']);
+    assert.equal((await M.District.findById(agami._id)).isActive, false);
+    assert.equal(await M.Church.countDocuments({ isActive: true }), 95);
+    // جناكليس keeps its id, gets the official name and number 09 in the east sector
+    const g = await M.Church.findById(gian._id);
+    assert.equal(g.code, '09'); assert.equal(g.name, 'كنيسة السيدة العذراء ويوحنا الحبيب – جناكليس');
+    assert.equal((await s1.get('/api/auth/me')).data.user.servantCode, 'E09-2M-01');
+    // البيطاش moves from العجمي to غرب (W56) and its servant follows
+    const b = await M.Church.findById(bitash._id);
+    assert.equal(String(b.district), String(active.find((d) => d.code === 'W')._id)); assert.equal(b.code, '56');
+    const u2 = (await s2.get('/api/auth/me')).data.user;
+    assert.equal(u2.servantCode, 'W56-2M-01'); assert.equal(String(u2.district), String(b.district));
+    // a church not on the list is switched off; its servant is asked to choose again
+    assert.equal((await M.Church.findById(gone._id)).isActive, false);
+    assert.equal((await s3.get('/api/me/overview')).data.churchRetired, true);
+    assert.equal((await s1.get('/api/me/overview')).data.churchRetired, false);
+    const pub = (await new Client(ctx.base).get('/api/public/districts')).data;
+    assert.equal(pub.length, 4);
+    // choosing an official church gives a code for that church
+    must(await s3.patch('/api/auth/me', { church: String(gian._id) }), 'move church');
+    assert.equal((await M.User.findById(id3)).servantCode, 'E09-2M-02');
+    assert.equal((await s3.get('/api/me/overview')).data.churchRetired, false);
+    // runs once: the marker stops a second automatic run
+    assert.equal(await syncOfficialChurches({ log: () => {} }), null);
+  });
+});
