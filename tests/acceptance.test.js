@@ -827,6 +827,73 @@ describe('Security', () => {
   });
 });
 
+describe('Admin: edit and delete servants and children', () => {
+  test('full servant edit moves the church place and re-issues the code; child edit; delete frees every place', async () => {
+    const ch2 = (await ctx.admin.post('/api/admin/churches', { name: 'كنيسة التعديل', district: String(ids.district) })).data;
+    const s = await newServant();
+    const me = (await s.get('/api/auth/me')).data.user;
+    const sid = String(me._id);
+    const placeOf = async (id) => ((await M.Church.findById(id).lean()).gradeCounts?.male?.['1']) || 0;
+    const oldPlaces = await placeOf(ids.church);
+
+    // customer service can view but not edit or delete
+    assert.equal((await ctx.cs.put(`/api/admin/servants/${sid}`, { fullName: 'بيتر سمير فهمي' })).status, 403);
+    assert.equal((await ctx.secretary.req('DELETE', `/api/admin/servants/${sid}`, { reason: 'تجربة الحذف' })).status, 403);
+
+    // move church + year + name in one save → code re-issued, places moved
+    const r = must(await ctx.admin.put(`/api/admin/servants/${sid}`, { fullName: 'بيتر سمير فهمي', church: ch2._id, grade: 2, email: 'peter.edit@example.com' }), 'edit servant');
+    assert.ok(r.changed);
+    const u = await M.User.findById(sid).lean();
+    assert.equal(u.fullName, 'بيتر سمير فهمي'); assert.equal(String(u.church), String(ch2._id)); assert.equal(u.grade, 2); assert.equal(u.email, 'peter.edit@example.com');
+    assert.notEqual(u.servantCode, me.servantCode); assert.equal(r.servantCode, u.servantCode);
+    assert.equal(await placeOf(ids.church), oldPlaces - 1);
+    assert.equal((await M.Church.findById(ch2._id).lean()).gradeCounts.male['2'], 1);
+    assert.ok(await M.AuditLog.exists({ action: 'servant.update', entityId: sid }));
+    // typed code; duplicates refused
+    must(await ctx.admin.put(`/api/admin/servants/${sid}`, { servantCode: 'E99-2M-07' }), 'set code');
+    assert.equal((await M.User.findById(sid)).servantCode, 'E99-2M-07');
+    const other = await newServant();
+    const oid = String((await other.get('/api/auth/me')).data.user._id);
+    assert.equal((await ctx.admin.put(`/api/admin/servants/${oid}`, { servantCode: 'E99-2M-07' })).status, 409);
+
+    // buy + register a child, then edit and delete the child
+    const s2 = await (async () => { const c = new Client(ctx.base); must(await c.post('/api/auth/login', { identifier: 'peter.edit@example.com', password: 'Servant123' }), 'login after edit'); return c; })();
+    const orderId = await buyAndConfirm(s2, [[ids.teamC, 2]]);
+    const item = (await M.Order.findById(orderId)).items[0];
+    assert.equal((await regChild(s2, orderId, item._id, 'يوسف مينا جرجس')).status, 201);
+    const child = await M.Child.findOne({ servant: sid });
+    must(await ctx.admin.put(`/api/admin/children/${child._id}`, { fullName: 'يوسف مينا عادل', phone: '01012345678' }), 'edit child');
+    assert.equal((await M.Child.findById(child._id)).fullName, 'يوسف مينا عادل');
+    // the drawing team is boys-only → cannot become female while registered
+    assert.equal((await ctx.admin.put(`/api/admin/children/${child._id}`, { gender: 'female' })).status, 409);
+    const det = must(await ctx.admin.get(`/api/admin/children/${child._id}`), 'child detail');
+    assert.equal(det.registrations.length, 1);
+    const teamBefore = (await M.Team.findById(ids.teamC)).registeredCount;
+    must(await ctx.admin.del(`/api/admin/children/${child._id}`), 'delete child');
+    assert.equal(await M.Child.countDocuments({ _id: child._id }), 0);
+    assert.equal((await M.Team.findById(ids.teamC)).registeredCount, teamBefore - 1);
+    assert.equal((await M.Order.findById(orderId)).items[0].remaining, 2);
+
+    // delete the servant: summary first, reason required, then everything goes and the places come back
+    assert.equal((await regChild(s2, orderId, item._id, 'كيرلس مينا جرجس')).status, 201);
+    const sum = must(await ctx.admin.get(`/api/admin/servants/${sid}/delete-summary`), 'summary');
+    assert.equal(sum.activeOrders, 1); assert.equal(sum.registrations, 1); assert.ok(sum.paid > 0);
+    assert.equal((await ctx.admin.req('DELETE', `/api/admin/servants/${sid}`, {})).status, 400);
+    const held = (await M.Team.findById(ids.teamC)).registeredCount;
+    must(await ctx.admin.req('DELETE', `/api/admin/servants/${sid}`, { reason: 'حساب مكرر' }), 'delete servant');
+    assert.equal(await M.User.countDocuments({ _id: sid }), 0);
+    assert.equal(await M.Order.countDocuments({ servant: sid }), 0);
+    assert.equal(await M.Payment.countDocuments({ servant: sid }), 0);
+    assert.equal(await M.Child.countDocuments({ servant: sid }), 0);
+    assert.equal(await M.ChildRegistration.countDocuments({ servant: sid }), 0);
+    assert.equal((await M.Team.findById(ids.teamC)).registeredCount, held - 1);
+    assert.equal((await M.Church.findById(ch2._id).lean()).gradeCounts.male['2'], 0);
+    assert.ok(await M.AuditLog.exists({ action: 'servant.delete', entityId: sid }));
+    // the deleted account can no longer use its session
+    assert.equal((await s2.get('/api/me/overview')).status, 401);
+  });
+});
+
 // runs last: the sync replaces the test districts with the 4 official sectors
 describe('Official churches list (Patriarchate numbers)', () => {
   test('existing churches are matched, renamed and renumbered; servants get new codes; old ones are switched off', async () => {

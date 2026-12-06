@@ -16,7 +16,8 @@ const PERMISSIONS = {
   'registrations.view': 'عرض تسجيلات المخدومين',
   'registrations.manage': 'تعديل تسجيلات المخدومين',
   'servants.view': 'عرض الخدام',
-  'servants.manage': 'إيقاف / تفعيل حسابات الخدام',
+  'servants.manage': 'تعديل بيانات الخدام والمخدومين، إيقاف / تفعيل الحسابات',
+  'servants.delete': 'حذف حسابات الخدام نهائياً',
   'geo.manage': 'إدارة المناطق والكنائس',
   'support.handle': 'الرد على محادثات الدعم',
   'support.assign': 'إسناد المحادثات للموظفين',
@@ -35,7 +36,7 @@ const DEFAULT_ROLES = [
     key: 'admin', name: 'مسؤول', isSystem: true, isStaff: true,
     permissions: ['dashboard.view', 'activities.manage', 'pricing.manage', 'capacity.manage', 'orders.view',
       'orders.manage', 'payments.view', 'payments.review', 'wallet.manage', 'registrations.view', 'registrations.manage',
-      'servants.view', 'servants.manage', 'geo.manage', 'support.handle', 'support.assign', 'reports.view',
+      'servants.view', 'servants.manage', 'servants.delete', 'geo.manage', 'support.handle', 'support.assign', 'reports.view',
       'reports.export', 'documents.view', 'settings.manage']
   },
   {

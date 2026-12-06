@@ -3,6 +3,7 @@ import { enforceAccountGate, accountModal } from './core.js';
 import { bindPill } from './motion.js';
 import { openWalletDesk, canManageWallet } from './wallet-staff.js';
 import { html, mount, $, $$, api, qs, icon, getMe, logout, toast, toastError, confirmDialog, withLoading, money, num, date, ago, payBadge, PAY, empty, loader, debounce, getSocket, phone } from './core.js';
+import { installRipple } from './celebrate.js';
 
 const state = { status: 'pending_verification', q: '', items: [], current: null, counts: {} };
 let me;
@@ -115,6 +116,7 @@ async function decide(kind) {
   });
 }
 
+installRipple();
 (async () => {
   api.onUnauthorized = () => { location.href = '/login?next=/desk'; };
   me = await getMe();

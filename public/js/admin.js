@@ -3,10 +3,11 @@
 import {
   html, raw, mount, $, $$, api, qs, icon, getMe, logout, toast, toastError, modal, confirmDialog, withLoading, formData,
   money, num, date, ago, payBadge, PAY, supportBadge, SUPPORT, GENDER, GENDER_RULE, empty, loader, hashRouter, debounce,
-  capacityMeter, getSocket, phone, bindDropzone, dropzone, enforceAccountGate, accountModal
+  capacityMeter, getSocket, phone, bindDropzone, dropzone, enforceAccountGate, accountModal, phoneInput
 } from './core.js';
 import { bindPill, countUp } from './motion.js';
 import { openWalletDesk, renderWalletDesk } from './wallet-staff.js';
+import { installRipple } from './celebrate.js';
 
 const view = $('#view');
 let railPill = null;
@@ -819,6 +820,7 @@ async function children() {
   top('المخدومين');
   await tablePage({
     endpoint: '/api/admin/children',
+    onRow: (c, reload) => childModal(c._id, reload).catch(toastError),
     filters: [{ type: 'search', name: 'q', placeholder: 'اسم المخدوم' },
       { type: 'select', name: 'district', label: 'كل المناطق', options: L.districts.map((d) => [d._id, d.name]) },
       { type: 'select', name: 'church', label: 'كل الكنائس', groups: churchGroups(L) },
@@ -870,9 +872,11 @@ async function servantModal(id, reload) {
       ${activityCodes.length ? html`<hr class="divider"><h3>أكواد الأنشطة</h3><div class="row">${activityCodes.map((c) => html`<span class="code-pill"><b class="num">${c.code}</b><span>${c.activity}</span></span>`)}</div>` : ''}
       <hr class="divider"><h3>الطلبات</h3>${os.length ? os.map((o) => html`<div class="row-between small" style="padding:4px 0"><span class="num">${o.orderNumber}</span>${payBadge(o.paymentStatus)}<span>${money(o.total)}</span></div>`) : html`<p class="muted small">لا توجد طلبات</p>`}
       ${rs.length ? html`<hr class="divider"><h3>المخدومين (<span class="num">${rs.length}</span>)</h3><div class="small">${rs.map((r) => `${r.child?.fullName} – ${r.activity?.name}`).join('، ')}</div>` : ''}`,
-    foot: html`${can('wallet.manage') ? html`<button class="btn btn-soft" id="sv-wallet">${icon('wallet')} المحفظة (${money(s.walletBalance || 0)})</button>` : ''}${can('servants.manage') ? html`<button class="btn btn-ghost" id="temp-pw" style="margin-inline-end:auto">${icon('key')} كلمة مرور مؤقتة</button>` : ''}${can('servants.manage') ? (s.status === 'active' ? html`<button class="btn btn-danger" id="st" data-s="suspended">إيقاف الحساب</button>` : html`<button class="btn btn-success" id="st" data-s="active">إعادة التفعيل</button>`) : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
+    foot: html`${can('servants.manage') ? html`<button class="btn btn-primary" id="sv-edit">${icon('edit')} تعديل البيانات</button>` : ''}${can('servants.delete') ? html`<button class="btn btn-ghost" id="sv-del" style="color:var(--danger)">${icon('trash')} حذف</button>` : ''}${can('wallet.manage') ? html`<button class="btn btn-soft" id="sv-wallet">${icon('wallet')} المحفظة (${money(s.walletBalance || 0)})</button>` : ''}${can('servants.manage') ? html`<button class="btn btn-ghost" id="temp-pw" style="margin-inline-end:auto">${icon('key')} كلمة مرور مؤقتة</button>` : ''}${can('servants.manage') ? (s.status === 'active' ? html`<button class="btn btn-danger" id="st" data-s="suspended">إيقاف الحساب</button>` : html`<button class="btn btn-success" id="st" data-s="active">إعادة التفعيل</button>`) : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
   });
   m.$('#sv-wallet')?.addEventListener('click', () => { m.close(); openWalletDesk({ servantId: s._id }); });
+  m.$('#sv-edit')?.addEventListener('click', () => { m.close(); servantEditModal(s, reload).catch(toastError); });
+  m.$('#sv-del')?.addEventListener('click', () => servantDelete(s, () => { m.close(); reload(); }).catch(toastError));
   m.$('#grade-sel')?.addEventListener('change', async (e) => {
     try { await api.post(`/api/admin/servants/${s._id}/grade`, { grade: e.target.value }); toast('تم تغيير الصف', 'success'); reload(); }
     catch (err) { toastError(err); e.target.value = s.grade || ''; }
@@ -890,6 +894,95 @@ async function servantModal(id, reload) {
       : await confirmDialog({ title: 'إيقاف الحساب', message: 'سيتم تسجيل خروج الخادم فوراً ولن يستطيع الدخول.', danger: true, confirmText: 'إيقاف', input: { label: 'سبب الإيقاف', required: true } });
     if (!reason) return;
     try { await api.post(`/api/admin/servants/${s._id}/status`, { status, reason: typeof reason === 'string' ? reason : '' }); toast('تم التحديث', 'success'); m.close(); reload(); } catch (err) { toastError(err); }
+  });
+}
+
+/** Full edit of a servant (servants.manage): every field, with church places and the code kept right. */
+async function servantEditModal(s, reload) {
+  const L = await getLookups();
+  const did = String(s.district?._id || s.district || '');
+  const m = modal({
+    title: `تعديل بيانات ${s.fullName}`,
+    body: html`<form id="sef" class="stack">
+      <div class="field"><label>الاسم ثلاثي</label><input class="input" name="fullName" value="${s.fullName}" required></div>
+      <div class="grid grid-2" style="gap:12px">
+        <div class="field"><label>الموبايل</label>${phoneInput({ value: s.phone, required: true })}</div>
+        <div class="field"><label>البريد الإلكتروني</label><input class="input" type="email" name="email" dir="ltr" value="${s.email || ''}" required></div>
+        <div class="field"><label>النوع</label><select class="input" name="gender"><option value="male" ${s.gender === 'male' ? 'selected' : ''}>خادم</option><option value="female" ${s.gender === 'female' ? 'selected' : ''}>خادمة</option></select></div>
+        <div class="field"><label>الصف الذي يخدمه</label><select class="input" name="grade">${!s.grade ? html`<option value="">غير محدد</option>` : ''}${Object.entries(GRADE_NAMES).map(([y, n]) => html`<option value="${y}" ${Number(y) === s.grade ? 'selected' : ''}>${n}</option>`)}</select></div>
+        <div class="field"><label>القطاع</label><select class="input" id="se-d">${L.districts.map((d) => html`<option value="${d._id}" ${String(d._id) === did ? 'selected' : ''}>${d.name}</option>`)}</select></div>
+        <div class="field"><label>الكنيسة</label><select class="input" name="church" id="se-c"></select></div>
+      </div>
+      <div class="field"><label>كود الخادم</label><input class="input num" name="servantCode" dir="ltr" value="${s.servantCode || ''}" style="text-transform:uppercase">
+        <span class="hint">عند تغيير الكنيسة أو النوع أو الصف يصدر كود جديد تلقائياً، إلا إذا كتبت كوداً بنفسك. تغيير الموبايل أو البريد يسجل خروجه من كل الأجهزة.</span></div>
+    </form>`,
+    foot: html`<button class="btn btn-ghost" data-close>إلغاء</button><button class="btn btn-primary" id="s">حفظ التعديلات</button>`
+  });
+  const dSel = m.$('#se-d'); const cSel = m.$('#se-c');
+  const fill = () => {
+    const cs = L.churches.filter((c) => String(c.district) === dSel.value);
+    cSel.innerHTML = cs.map((c) => html`<option value="${c._id}" ${String(c._id) === String(s.church?._id || s.church) ? 'selected' : ''}>${c.name}</option>`.s).join('');
+  };
+  dSel.addEventListener('change', fill); fill();
+  const before = formData(m.$('#sef'));
+  m.$('#s').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
+    const data = formData(m.$('#sef'));
+    if (String(data.servantCode || '').toUpperCase() === String(before.servantCode || '').toUpperCase()) delete data.servantCode;
+    try {
+      const r = await api.put(`/api/admin/servants/${s._id}`, data);
+      m.close();
+      toast(r.changed ? `تم الحفظ${r.servantCode && r.servantCode !== s.servantCode ? ` — الكود الجديد ${r.servantCode}` : ''}` : 'لا توجد تغييرات', 'success');
+      reload();
+    } catch (err) { toastError(err); }
+  }));
+}
+
+/** Permanent delete (servants.delete): shows exactly what goes, asks for a reason. */
+async function servantDelete(s, done) {
+  const x = await api.get(`/api/admin/servants/${s._id}/delete-summary`);
+  const lines = [
+    x.activeOrders && `${x.activeOrders} طلب نشط سيُلغى (من ${x.orders})`,
+    x.paid && `مدفوعات مؤكدة ${money(x.paid)} — لن تُسترد تلقائياً`,
+    x.pendingReview && `${x.pendingReview} دفعة تحت المراجعة`,
+    x.registrations && `${x.registrations} تسجيل مخدوم سيُلغى وتعود أماكنه للفرق`,
+    x.children && `${x.children} مخدوم سيُحذف`,
+    x.walletBalance && `رصيد محفظة ${money(x.walletBalance)} سيُحذف`
+  ].filter(Boolean);
+  const reason = await confirmDialog({
+    title: `حذف ${x.fullName} نهائياً؟`,
+    message: `${lines.length ? `سيتم: ${lines.join('، ')}. ` : 'لا توجد طلبات أو مخدومين. '}الحذف نهائي ولا يمكن التراجع عنه؛ يبقى فقط سطر في سجل العمليات.`,
+    danger: true, confirmText: 'حذف نهائي', input: { label: 'سبب الحذف', required: true }
+  });
+  if (!reason) return;
+  await api('DELETE', `/api/admin/servants/${s._id}`, { reason });
+  toast(`تم حذف ${x.fullName}`, 'success');
+  done();
+}
+
+/** A child (مخدوم): details, registrations, edit and delete. */
+async function childModal(id, reload) {
+  const { child: c, registrations: rs } = await api.get(`/api/admin/children/${id}`);
+  const canEdit = can('registrations.manage') || can('servants.manage');
+  const m = modal({
+    title: c.fullName, wide: true,
+    body: html`<form id="cf" class="stack">
+      <div class="grid grid-2" style="gap:12px">
+        <div class="field"><label>الاسم ثلاثي</label><input class="input" name="fullName" value="${c.fullName}" ${canEdit ? '' : 'disabled'}></div>
+        <div class="field"><label>النوع</label><select class="input" name="gender" ${canEdit ? '' : 'disabled'}><option value="male" ${c.gender === 'male' ? 'selected' : ''}>ذكر</option><option value="female" ${c.gender === 'female' ? 'selected' : ''}>أنثى</option></select></div>
+        <div class="field"><label>الموبايل (اختياري)</label><input class="input num" name="phone" dir="ltr" value="${c.phone || ''}" ${canEdit ? '' : 'disabled'}></div>
+        <div class="field"><label>الخادم</label><input class="input" value="${c.servant?.fullName || '—'} · ${c.servant?.servantCode || ''}" disabled></div>
+      </div></form>
+      <hr class="divider"><h3>التسجيلات</h3>
+      ${rs.length ? html`<table class="table"><tbody>${rs.map((r) => html`<tr><td>${r.activity?.name}<div class="tiny muted">${r.team?.name}</div></td><td><span class="code-tag">${r.squad?.code || ''}</span></td><td class="num small">${r.order?.orderNumber || ''}</td><td>${r.status === 'registered' ? html`<span class="badge success">مسجل</span>` : html`<span class="badge">ملغي</span>`}</td></tr>`)}</tbody></table>` : html`<p class="muted small">لا توجد تسجيلات</p>`}`,
+    foot: html`${canEdit ? html`<button class="btn btn-ghost" id="c-del" style="color:var(--danger);margin-inline-end:auto">${icon('trash')} حذف المخدوم</button><button class="btn btn-primary" id="c-save">حفظ</button>` : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`
+  });
+  m.$('#c-save')?.addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
+    try { const r = await api.put(`/api/admin/children/${c._id}`, formData(m.$('#cf'))); m.close(); toast(r.changed ? 'تم الحفظ' : 'لا توجد تغييرات', 'success'); reload(); } catch (err) { toastError(err); }
+  }));
+  m.$('#c-del')?.addEventListener('click', async () => {
+    const active = rs.filter((r) => r.status === 'registered').length;
+    if (!(await confirmDialog({ title: `حذف ${c.fullName}؟`, message: `${active ? `سيُلغى ${active} تسجيل وتعود الأماكن لطلبات الخادم. ` : ''}الحذف نهائي.`, danger: true, confirmText: 'حذف' }))) return;
+    try { await api.del(`/api/admin/children/${c._id}`); m.close(); toast('تم الحذف', 'success'); reload(); } catch (err) { toastError(err); }
   });
 }
 
@@ -1214,6 +1307,7 @@ async function audit() {
 }
 
 /* ───────────── boot ───────────── */
+installRipple();
 (async () => {
   api.onUnauthorized = () => { location.href = '/login?next=/admin'; };
   me = await getMe();

@@ -1,6 +1,7 @@
 // Public site: landing, marketplace, activity details, login, register, help.
 import { html, mount, $, $$, api, icon, getMe, toast, toastError, withLoading, formData, showFieldErrors, empty, phoneInput } from './core.js';
 import { renderMarket, renderActivity } from './market.js';
+import { installRipple } from './celebrate.js';
 
 const main = $('#main');
 const path = location.pathname.replace(/\/+$/, '') || '/';
@@ -202,6 +203,7 @@ function help() {
 }
 
 /* ───────────── boot ───────────── */
+installRipple();
 (async () => {
   settings = await api.get('/api/public/settings').catch(() => ({}));
   const me = await header();

@@ -17,6 +17,7 @@ const seats = require('../../services/churchSeats');
 const { realtime } = require('../../services/core');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const servantAdmin = require('../../services/servantAdmin');
 
 const router = express.Router();
 
@@ -317,6 +318,35 @@ router.post('/servants/:id/reset-password', requirePerm('servants.manage'), asyn
   realtime.kickUser(u._id);
   await audit(req, 'servant.password_reset', 'User', u._id, `إصدار كلمة مرور مؤقتة للخادم ${u.fullName}`);
   res.json({ ok: true, temporaryPassword: temp });
+}));
+
+/** Full edit of a servant: name, phone, email, gender, year, church and code. */
+router.put('/servants/:id', requirePerm('servants.manage'), asyncHandler(async (req, res) => {
+  res.json({ ok: true, ...(await servantAdmin.editServant(req, req.params.id, req.body || {})) });
+}));
+router.get('/servants/:id/delete-summary', requirePerm('servants.delete'), asyncHandler(async (req, res) => {
+  res.json(await servantAdmin.deleteSummary(req.params.id));
+}));
+/** Deletes the account and all its data; places, held seats and teams are released first. */
+router.delete('/servants/:id', requirePerm('servants.delete'), asyncHandler(async (req, res) => {
+  const reason = v.str((req.body || {}).reason, { max: 300 });
+  if (reason.length < 3) throw httpError(400, 'اذكر سبب الحذف');
+  res.json({ ok: true, ...(await servantAdmin.deleteServant(req, req.params.id, reason)) });
+}));
+
+/* children (مخدومين) */
+router.get('/children/:id', requirePerm('registrations.view', 'registrations.manage'), asyncHandler(async (req, res) => {
+  const child = await Child.findById(v.objectId(req.params.id)).populate('servant', 'fullName phone servantCode').populate('church', 'name').populate('district', 'name').lean();
+  if (!child) throw httpError(404, 'المخدوم غير موجود');
+  const registrations = await ChildRegistration.find({ child: child._id }).sort({ createdAt: -1 })
+    .populate('activity', 'name code').populate('team', 'name genderRule').populate('squad', 'code').populate('order', 'orderNumber').lean();
+  res.json({ child, registrations: registrations.map((r) => ({ ...r, birthCertificate: r.birthCertificate ? { mime: r.birthCertificate.mime } : null })) });
+}));
+router.put('/children/:id', requirePerm('registrations.manage', 'servants.manage'), asyncHandler(async (req, res) => {
+  res.json({ ok: true, ...(await servantAdmin.editChild(req, req.params.id, req.body || {})) });
+}));
+router.delete('/children/:id', requirePerm('registrations.manage', 'servants.manage'), asyncHandler(async (req, res) => {
+  res.json({ ok: true, ...(await servantAdmin.deleteChild(req, req.params.id)) });
 }));
 
 /* ─────────────── Participating teams ─────────────── */

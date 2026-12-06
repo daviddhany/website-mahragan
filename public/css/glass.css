@@ -123,6 +123,37 @@ a.card:active, .activity-card:active, .wallet-strip:active { transform: scale(.9
 /* status badges settle in; new counts pop */
 .cart-btn .count, .rail-badge, .bell-dot, .support-fab .dot { animation: nav-pop .45s var(--spring); }
 
+/* ---------- purchase moments (public/js/celebrate.js) ---------- */
+/* ripple from the press point */
+.btn.fx-rippling { position: relative; overflow: hidden; isolation: isolate; }
+.fx-ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1;
+  background: currentColor; opacity: .18; transform: scale(0); animation: fx-ripple .55s var(--ease) forwards; }
+@keyframes fx-ripple { to { transform: scale(1); opacity: 0; } }
+/* the cart (or any target) bounces when something lands in it */
+.fx-bump { animation: fx-bump .55s var(--spring); }
+@keyframes fx-bump { 0% { transform: scale(1); } 30% { transform: scale(1.28) rotate(-8deg); } 60% { transform: scale(.94) rotate(4deg); } 100% { transform: scale(1); } }
+/* the dot that flies into the cart */
+.fx-fly { position: fixed; z-index: 9999; width: 18px; height: 18px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 35% 35%, #ffd38a, var(--saffron-500, #f2a541)); box-shadow: 0 0 0 4px rgba(242, 165, 65, .25), 0 6px 16px rgba(242, 165, 65, .5); }
+/* confetti pieces */
+.fx-confetti { position: fixed; z-index: 10000; width: 8px; height: 12px; border-radius: 2px; pointer-events: none; }
+/* "added" state on the add-to-cart button (wins over the loading look) */
+.btn.fx-added.is-loading { opacity: 1; }
+.btn.fx-added.is-loading::after { display: none; }
+.btn.fx-added { --b-bg: var(--success, #15803d) !important; --b-fg: #fff !important; --b-bd: transparent !important; animation: fx-bump .5s var(--spring); }
+/* success check in the middle of the screen */
+.fx-success { position: fixed; inset: 0; z-index: 9998; display: grid; place-items: center; pointer-events: none;
+  background: rgba(7, 42, 45, .18); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: fx-fade .2s ease both; }
+.fx-success.is-out { animation: fx-fade .25s ease reverse both; }
+.fx-success-card { display: grid; justify-items: center; gap: 12px; padding: 26px 34px; border-radius: 24px; background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-edge);
+  box-shadow: 0 20px 50px rgba(11, 59, 63, .22); animation: modal-in .4s var(--spring) both; font-size: 1.1rem; color: var(--ink); }
+.fx-success svg { width: 76px; height: 76px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.fx-success circle { stroke: var(--success, #15803d); stroke-width: 3; stroke-dasharray: 150; stroke-dashoffset: 150; animation: fx-draw .55s ease-out forwards; }
+.fx-success path { stroke: var(--success, #15803d); stroke-width: 4; stroke-dasharray: 40; stroke-dashoffset: 40; animation: fx-draw .35s .45s ease-out forwards; }
+@keyframes fx-draw { to { stroke-dashoffset: 0; } }
+@keyframes fx-fade { from { opacity: 0; } }
+
 /* phones: a little less blur keeps scrolling smooth */
 @media (max-width: 760px) {
   :root { --glass-blur: blur(14px) saturate(1.5); }

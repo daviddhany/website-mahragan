@@ -7,6 +7,7 @@ import {
 import { renderMarket, renderActivity } from './market.js';
 import { SupportClient } from './support-client.js';
 import { bindPill, countUp } from './motion.js';
+import { flyToCart, burst, successMark, installRipple } from './celebrate.js';
 let tabsPill = null;
 
 const view = $('#view');
@@ -31,7 +32,10 @@ function setActive() {
 async function refreshCartCount() {
   try {
     const c = await api.get('/api/me/cart');
-    $('#cart-btn').innerHTML = html`${icon('cart')}${c.count ? html`<span class="count">${c.count}</span>` : ''}`.s;
+    const btn = $('#cart-btn');
+    const before = btn.querySelector('.count')?.textContent || '0';
+    btn.innerHTML = html`${icon('cart')}${c.count ? html`<span class="count">${c.count}</span>` : ''}`.s;
+    if (String(c.count || 0) !== before) btn.querySelector('.count')?.classList.add('fx-bump');
   } catch { /* ignore */ }
 }
 
@@ -113,7 +117,12 @@ function activity(id) {
     onAdd: (teamId, quantity, btn) => withLoading(btn, async () => {
       try {
         await api.post('/api/me/cart/items', { teamId, quantity });
-        refreshCartCount();
+        // the button turns into a green check while a dot flies into the cart
+        const label = btn.innerHTML;
+        btn.classList.add('fx-added'); btn.innerHTML = html`${icon('check')} تمت الإضافة`.s;
+        setTimeout(() => { btn.classList.remove('fx-added'); btn.innerHTML = label; }, 1600);
+        await flyToCart(btn);
+        await refreshCartCount();
         const m = modal({
           title: 'تمت الإضافة إلى السلة',
           body: html`<p style="margin:0">تقدر تكمل التسوق وتضيف فرقاً من أنشطة أخرى، وكلها هتتدفع مرة واحدة.</p>`,
@@ -218,6 +227,8 @@ async function checkout() {
     try {
       const r = await api.post('/api/me/checkout', { checkoutKey: key, useWallet: !!(useW && useW.checked) });
       sessionStorage.removeItem('checkoutKey');
+      refreshCartCount();
+      await successMark(r.paymentStatus === 'confirmed' ? 'تم الطلب ودفعه من المحفظة' : `تم إنشاء الطلب ${r.orderNumber}`);
       toast(r.paymentStatus === 'confirmed' ? `تم إنشاء الطلب ${r.orderNumber} ودفعه بالكامل من المحفظة 🎉` : `تم إنشاء الطلب ${r.orderNumber}`, 'success');
       refreshCartCount();
       location.hash = `#/orders/${r.orderId}`;
@@ -328,7 +339,7 @@ async function orderDetail(id) {
     const fd = new FormData(e.target);
     if (!fd.get('proof') || !fd.get('proof').size) return toast('اختر صورة الإيصال أولاً', 'error');
     withLoading(e.target.querySelector('[type=submit]'), async () => {
-      try { await api('POST', `/api/me/orders/${o._id}/payment-proof`, fd); toast('تم إرسال الإثبات، وهو الآن قيد المراجعة', 'success'); orderDetail(id); } catch (err) { toastError(err); }
+      try { await api('POST', `/api/me/orders/${o._id}/payment-proof`, fd); burst(e.target.querySelector('[type=submit]')); toast('تم إرسال الإثبات، وهو الآن قيد المراجعة', 'success'); orderDetail(id); } catch (err) { toastError(err); }
     });
   });
   $('#cancel-order')?.addEventListener('click', async () => {
@@ -638,6 +649,7 @@ function toggleSupportPanel() {
 }
 
 /* ───────────── boot ───────────── */
+installRipple();
 (async () => {
   api.onUnauthorized = () => { location.href = `/login?next=${encodeURIComponent('/app' + location.hash)}`; };
   [me, settings] = await Promise.all([getMe(), api.get('/api/public/settings').catch(() => ({}))]);
